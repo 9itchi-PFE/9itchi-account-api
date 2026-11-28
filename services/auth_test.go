@@ -49,7 +49,7 @@ func newAuthEnv(cfg utils.AppConfig) *authEnv {
 			return e.profile, e.exchangeErr
 		},
 	}
-	e.svc = NewAuthService(cfg, e.users, e.repo, mocks.Transactor{}, e.mailer, google, google, e.events)
+	e.svc = NewAuthService(cfg, e.users, e.repo, mocks.Transactor{}, e.mailer, google, google, google, e.events)
 	return e
 }
 
@@ -350,12 +350,29 @@ func TestLinkedInSignIn(t *testing.T) {
 	assert.GreaterOrEqual(t, len(res.State), 32)
 	assert.Contains(t, res.URL, "state="+res.State)
 
-	svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil)
+	svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil, nil)
 	_, apiErr = svc.LinkedInSignIn(context.Background())
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)
 	assert.Equal(t, "linkedin sign-in unavailable", apiErr.Error.Error())
 	_, apiErr = svc.LinkedInCallback(context.Background(), api.OAuthCallbackRequest{Code: "c", State: "s", CookieState: "s"})
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)
+}
+
+func TestMicrosoftSignIn(t *testing.T) {
+	e := newAuthEnv(testCfg)
+	res, apiErr := e.svc.MicrosoftSignIn(context.Background())
+	require.Nil(t, apiErr)
+	assert.GreaterOrEqual(t, len(res.State), 32)
+	assert.Contains(t, res.URL, "state="+res.State)
+
+	svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil, nil)
+	_, apiErr = svc.MicrosoftSignIn(context.Background())
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)
+	assert.Equal(t, "microsoft sign-in unavailable", apiErr.Error.Error())
+	_, apiErr = svc.MicrosoftCallback(context.Background(), api.OAuthCallbackRequest{Code: "c", State: "s", CookieState: "s"})
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)
 }
@@ -372,7 +389,7 @@ func TestGoogleSignIn(t *testing.T) {
 	})
 
 	t.Run("unavailable when unconfigured", func(t *testing.T) {
-		svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil)
+		svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil, nil)
 		_, apiErr := svc.GoogleSignIn(context.Background())
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)
@@ -391,6 +408,7 @@ func TestOAuthCallback(t *testing.T) {
 	}{
 		{"google", AuthService.GoogleCallback},
 		{"linkedin", AuthService.LinkedInCallback},
+		{"microsoft", AuthService.MicrosoftCallback},
 	}
 	for _, p := range providers {
 		t.Run(p.name, func(t *testing.T) {

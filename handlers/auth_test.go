@@ -27,6 +27,8 @@ type fakeAuth struct {
 	gcb    func(api.GoogleCallbackRequest) (*api.GoogleRedirect, *models.ApiError)
 	lstart func() (*api.OAuthStart, *models.ApiError)
 	lcb    func(api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError)
+	mstart func() (*api.OAuthStart, *models.ApiError)
+	mcb    func(api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError)
 }
 
 func (f fakeAuth) LinkedInSignIn(context.Context) (*api.OAuthStart, *models.ApiError) {
@@ -35,6 +37,14 @@ func (f fakeAuth) LinkedInSignIn(context.Context) (*api.OAuthStart, *models.ApiE
 
 func (f fakeAuth) LinkedInCallback(_ context.Context, r api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError) {
 	return f.lcb(r)
+}
+
+func (f fakeAuth) MicrosoftSignIn(context.Context) (*api.OAuthStart, *models.ApiError) {
+	return f.mstart()
+}
+
+func (f fakeAuth) MicrosoftCallback(_ context.Context, r api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError) {
+	return f.mcb(r)
 }
 
 func (f fakeAuth) Signup(_ context.Context, r api.SignupRequest) (*api.VerificationRequiredResponse, *models.ApiError) {
@@ -198,6 +208,46 @@ func TestLinkedInHandlers(t *testing.T) {
 	w = do(LinkedInSignIn(unavailable), http.MethodGet, "/auth/linkedin", "")
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), `"error":"linkedin sign-in unavailable"`)
+}
+
+func TestMicrosoftHandlers(t *testing.T) {
+	var gotReq api.OAuthCallbackRequest
+	svc := fakeAuth{
+		mstart: func() (*api.OAuthStart, *models.ApiError) {
+			return &api.OAuthStart{URL: "https://login.microsoft.example/consent", State: "ms"}, nil
+		},
+		mcb: func(r api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError) {
+			gotReq = r
+			return &api.OAuthRedirect{URL: "http://front/auth/callback#access_token=a"}, nil
+		},
+	}
+
+	w := do(MicrosoftSignIn(svc), http.MethodGet, "/auth/microsoft", "")
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.Equal(t, "https://login.microsoft.example/consent", w.Header().Get("Location"))
+	cookie := w.Result().Cookies()[0]
+	assert.Equal(t, microsoftStateCookie, cookie.Name)
+	assert.Equal(t, "ms", cookie.Value)
+	assert.Equal(t, "/", cookie.Path)
+	assert.True(t, cookie.HttpOnly)
+
+	gin.SetMode(gin.TestMode)
+	w = httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/auth/microsoft/callback?code=cd&state=ms", nil)
+	c.Request.AddCookie(&http.Cookie{Name: microsoftStateCookie, Value: "ms"})
+	c.Request.AddCookie(&http.Cookie{Name: linkedinStateCookie, Value: "other"})
+	MicrosoftCallback(svc)(c)
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.Equal(t, api.OAuthCallbackRequest{Code: "cd", State: "ms", CookieState: "ms"}, gotReq, "reads its own cookie only")
+	assert.Negative(t, w.Result().Cookies()[0].MaxAge, "state cookie is cleared")
+
+	unavailable := fakeAuth{mstart: func() (*api.OAuthStart, *models.ApiError) {
+		return nil, &models.ApiError{Code: http.StatusServiceUnavailable, Error: errors.New("microsoft sign-in unavailable")}
+	}}
+	w = do(MicrosoftSignIn(unavailable), http.MethodGet, "/auth/microsoft", "")
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Contains(t, w.Body.String(), `"error":"microsoft sign-in unavailable"`)
 }
 
 func TestVerifyEmailAndResendHandlers(t *testing.T) {

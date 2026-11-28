@@ -28,19 +28,20 @@ import (
 )
 
 const (
-	accessTTL              = 15 * time.Minute
-	refreshTTL             = 7 * 24 * time.Hour
-	resetCodeTTL           = 15 * time.Minute
-	maxResetAttempts       = 5
-	verifyCodeTTL          = 15 * time.Minute
-	maxVerifyAttempts      = 5
-	verifyResendCooldown   = time.Minute
-	errNotVerified         = "email not verified"
-	errInvalidCreds        = "invalid credentials"
-	errInvalidRefresh      = "invalid refresh token"
-	errInvalidResetMsg     = "invalid or expired code"
-	errGoogleUnavailable   = "google sign-in unavailable"
-	errLinkedInUnavailable = "linkedin sign-in unavailable"
+	accessTTL               = 15 * time.Minute
+	refreshTTL              = 7 * 24 * time.Hour
+	resetCodeTTL            = 15 * time.Minute
+	maxResetAttempts        = 5
+	verifyCodeTTL           = 15 * time.Minute
+	maxVerifyAttempts       = 5
+	verifyResendCooldown    = time.Minute
+	errNotVerified          = "email not verified"
+	errInvalidCreds         = "invalid credentials"
+	errInvalidRefresh       = "invalid refresh token"
+	errInvalidResetMsg      = "invalid or expired code"
+	errGoogleUnavailable    = "google sign-in unavailable"
+	errLinkedInUnavailable  = "linkedin sign-in unavailable"
+	errMicrosoftUnavailable = "microsoft sign-in unavailable"
 )
 
 // AuthService holds all business logic for auth. Handlers stay thin.
@@ -69,27 +70,32 @@ type AuthService interface {
 	LinkedInSignIn(ctx context.Context) (*api.OAuthStart, *models.ApiError)
 	// GET /auth/linkedin/callback: finish LinkedIn sign-in; every failure is a redirect to the frontend sign-in page
 	LinkedInCallback(ctx context.Context, req api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError)
+	// GET /auth/microsoft: start Microsoft (Entra ID, OpenID Connect) sign-in (503 when not configured)
+	MicrosoftSignIn(ctx context.Context) (*api.OAuthStart, *models.ApiError)
+	// GET /auth/microsoft/callback: finish Microsoft sign-in; every failure is a redirect to the frontend sign-in page
+	MicrosoftCallback(ctx context.Context, req api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError)
 	// BootstrapAdmin creates the first admin from ADMIN_EMAIL/ADMIN_PASSWORD when no admin exists.
 	BootstrapAdmin(ctx context.Context) error
 }
 
 type authService struct {
-	cfg      utils.AppConfig
-	users    repositories.UserRepository
-	repo     repositories.AuthRepository
-	tx       repositories.Transactor
-	mailer   core.Mailer
-	google   core.OAuthProvider
-	linkedin core.OAuthProvider
-	events   core.Publisher
+	cfg       utils.AppConfig
+	users     repositories.UserRepository
+	repo      repositories.AuthRepository
+	tx        repositories.Transactor
+	mailer    core.Mailer
+	google    core.OAuthProvider
+	linkedin  core.OAuthProvider
+	microsoft core.OAuthProvider
+	events    core.Publisher
 }
 
 // NewAuthService builds the service. events may be nil: registrations are then only logged.
-func NewAuthService(cfg utils.AppConfig, users repositories.UserRepository, repo repositories.AuthRepository, tx repositories.Transactor, mailer core.Mailer, google, linkedin core.OAuthProvider, events core.Publisher) AuthService {
+func NewAuthService(cfg utils.AppConfig, users repositories.UserRepository, repo repositories.AuthRepository, tx repositories.Transactor, mailer core.Mailer, google, linkedin, microsoft core.OAuthProvider, events core.Publisher) AuthService {
 	if events == nil {
 		events = core.LogPublisher{}
 	}
-	return &authService{cfg: cfg, users: users, repo: repo, tx: tx, mailer: mailer, google: google, linkedin: linkedin, events: events}
+	return &authService{cfg: cfg, users: users, repo: repo, tx: tx, mailer: mailer, google: google, linkedin: linkedin, microsoft: microsoft, events: events}
 }
 
 // registered tells the other services a student account now exists. The payload is the id only: no name, no email.
@@ -436,6 +442,14 @@ func (s *authService) LinkedInSignIn(_ context.Context) (*api.OAuthStart, *model
 
 func (s *authService) LinkedInCallback(ctx context.Context, req api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError) {
 	return s.oauthCallback(ctx, s.linkedin, "linkedin", errLinkedInUnavailable, req)
+}
+
+func (s *authService) MicrosoftSignIn(_ context.Context) (*api.OAuthStart, *models.ApiError) {
+	return oauthStart(s.microsoft, errMicrosoftUnavailable)
+}
+
+func (s *authService) MicrosoftCallback(ctx context.Context, req api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError) {
+	return s.oauthCallback(ctx, s.microsoft, "microsoft", errMicrosoftUnavailable, req)
 }
 
 // oauthStart returns the provider consent URL with a fresh random state (503 when the provider is not configured).

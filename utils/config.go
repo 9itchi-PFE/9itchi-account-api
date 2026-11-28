@@ -41,7 +41,11 @@ type AppConfig struct {
 	LinkedInClientID     string
 	LinkedInClientSecret string
 	LinkedInRedirectURL  string
-	// FrontendURL is where the Google and LinkedIn callbacks sends the browser (tokens in the URL fragment).
+	// Microsoft sign-in is disabled (503) while MicrosoftClientID or MicrosoftClientSecret is empty. Never log the secret.
+	MicrosoftClientID     string
+	MicrosoftClientSecret string
+	MicrosoftRedirectURL  string
+	// FrontendURL is where the Google, LinkedIn and Microsoft callbacks send the browser (tokens in the URL fragment).
 	FrontendURL string
 	// Mailgun sends password reset mails; disabled (NoopMailer) while the API key or domain is empty. Never log the key.
 	MailgunAPIKey    string
@@ -79,6 +83,9 @@ func LoadConfig() AppConfig {
 		LinkedInClientID:       getStringWithDefault("LINKEDIN_CLIENT_ID", ""),
 		LinkedInClientSecret:   getStringWithDefault("LINKEDIN_CLIENT_SECRET", ""),
 		LinkedInRedirectURL:    getStringWithDefault("LINKEDIN_REDIRECT_URL", "http://localhost:8081/auth/linkedin/callback"),
+		MicrosoftClientID:      getStringWithDefault("MICROSOFT_CLIENT_ID", ""),
+		MicrosoftClientSecret:  getStringWithDefault("MICROSOFT_CLIENT_SECRET", ""),
+		MicrosoftRedirectURL:   getStringWithDefault("MICROSOFT_REDIRECT_URL", "http://localhost:8081/auth/microsoft/callback"),
 		FrontendURL:            getStringWithDefault("FRONTEND_URL", "http://localhost:3000"),
 		MailgunAPIKey:          getStringWithDefault("MAILGUN_API_KEY", ""),
 		MailgunDomain:          getStringWithDefault("MAILGUN_DOMAIN", ""),

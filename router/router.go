@@ -35,6 +35,8 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		r.GET("/auth/google/callback", handlers.GoogleCallback(services.Auth))
 		r.GET("/auth/linkedin", handlers.LinkedInSignIn(services.Auth))
 		r.GET("/auth/linkedin/callback", handlers.LinkedInCallback(services.Auth))
+		r.GET("/auth/microsoft", handlers.MicrosoftSignIn(services.Auth))
+		r.GET("/auth/microsoft/callback", handlers.MicrosoftCallback(services.Auth))
 		r.GET("/schools", handlers.ListSchools(services.School))
 	}
 

@@ -150,9 +150,10 @@ func ResetPassword(svc services.AuthService) gin.HandlerFunc {
 }
 
 const (
-	googleStateCookie   = "google_oauth_state"
-	linkedinStateCookie = "linkedin_oauth_state"
-	oauthStateMaxAge    = 10 * 60
+	googleStateCookie    = "google_oauth_state"
+	linkedinStateCookie  = "linkedin_oauth_state"
+	microsoftStateCookie = "microsoft_oauth_state"
+	oauthStateMaxAge     = 10 * 60
 	// The service sits behind a gateway prefix (/api/account), so a provider-specific path would never match the browser URL.
 	oauthCookiePath = "/"
 )
@@ -175,6 +176,16 @@ func LinkedInSignIn(svc services.AuthService) gin.HandlerFunc {
 // LinkedInCallback: GET /auth/linkedin/callback (public) finish LinkedIn sign-in.
 func LinkedInCallback(svc services.AuthService) gin.HandlerFunc {
 	return oauthCallback(svc.LinkedInCallback, linkedinStateCookie, oauthCookiePath)
+}
+
+// MicrosoftSignIn: GET /auth/microsoft (public) start Microsoft (Entra ID) OpenID Connect sign-in.
+func MicrosoftSignIn(svc services.AuthService) gin.HandlerFunc {
+	return oauthSignIn(svc.MicrosoftSignIn, microsoftStateCookie, oauthCookiePath)
+}
+
+// MicrosoftCallback: GET /auth/microsoft/callback (public) finish Microsoft sign-in.
+func MicrosoftCallback(svc services.AuthService) gin.HandlerFunc {
+	return oauthCallback(svc.MicrosoftCallback, microsoftStateCookie, oauthCookiePath)
 }
 
 // oauthSignIn stores the state in an HttpOnly cookie scoped to the provider path and redirects to the consent page.
