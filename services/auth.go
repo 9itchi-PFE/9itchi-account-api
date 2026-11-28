@@ -121,6 +121,15 @@ func burnPasswordCompare(password string) {
 
 func (s *authService) issueTokens(ctx context.Context, u *db.User) (access, refresh string, err error) {
 	claims := utils.Claims{ID: u.ID, Email: u.Email, Role: u.Role, Type: utils.TokenAccess, EmailVerified: u.EmailVerified}
+	// An exempt domain counts as verified in the token (student discount) while the domain stays on the list;
+	// users.email_verified is left as is, so free grants (read from /internal/users) still need a real proof.
+	if !claims.EmailVerified {
+		exempt, xerr := s.exempt(ctx, u.Email)
+		if xerr != nil {
+			utils.Logger.Error("exemption lookup", zap.Error(xerr))
+		}
+		claims.EmailVerified = exempt
+	}
 	if access, err = utils.IssueToken(s.cfg, claims, accessTTL); err != nil {
 		return "", "", err
 	}
