@@ -63,7 +63,7 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 	return &Services{
 		Auth: NewAuthService(config, repos.User, repos.Auth, repos.Store, repos.Exemption, mailer, googleOAuth, linkedinOAuth, microsoftOAuth, core.NewPublisher(config.RabbitMQURL)),
 		// Email first, so that nothing scheduled leaves while the rest goes; payments last, it only stops the renewal.
-		User: NewUserService(repos.User, repos.Auth, repos.Store,
+		User: NewUserService(repos.User, repos.Auth, repos.Store, repos.Exemption,
 			peers.NewEraser("email", config.EmailAPIURL, config.InternalAPIKey),
 			peers.NewEraser("resume", config.ResumeAPIURL, config.InternalAPIKey),
 			peers.NewEraser("job", config.JobAPIURL, config.InternalAPIKey),
