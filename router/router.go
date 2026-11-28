@@ -67,6 +67,9 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		adminGroup.POST("/admin/schools", handlers.CreateSchool(services.School))
 		adminGroup.PUT("/admin/schools/:code", handlers.UpdateSchool(services.School))
 		adminGroup.DELETE("/admin/schools/:code", handlers.DeleteSchool(services.School))
+		adminGroup.GET("/admin/verification-exemptions", handlers.ListVerificationExemptions(services.Exempt))
+		adminGroup.POST("/admin/verification-exemptions", handlers.CreateVerificationExemption(services.Exempt))
+		adminGroup.DELETE("/admin/verification-exemptions/:domain", handlers.DeleteVerificationExemption(services.Exempt))
 	}
 
 	// internal endpoints

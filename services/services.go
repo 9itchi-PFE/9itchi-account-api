@@ -22,6 +22,7 @@ type Services struct {
 	Note    NoteService
 	Photo   PhotoService
 	School  SchoolService
+	Exempt  VerificationExemptionService
 	Clients *Clients
 }
 
@@ -60,7 +61,7 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 		utils.Logger.Info("mailgun not configured: password reset mails are disabled")
 	}
 	return &Services{
-		Auth: NewAuthService(config, repos.User, repos.Auth, repos.Store, mailer, googleOAuth, linkedinOAuth, microsoftOAuth, core.NewPublisher(config.RabbitMQURL)),
+		Auth: NewAuthService(config, repos.User, repos.Auth, repos.Store, repos.Exemption, mailer, googleOAuth, linkedinOAuth, microsoftOAuth, core.NewPublisher(config.RabbitMQURL)),
 		// Email first, so that nothing scheduled leaves while the rest goes; payments last, it only stops the renewal.
 		User: NewUserService(repos.User, repos.Auth, repos.Store,
 			peers.NewEraser("email", config.EmailAPIURL, config.InternalAPIKey),
@@ -74,6 +75,7 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 		Note:   NewNoteService(repos.Note, repos.User),
 		Photo:  NewPhotoService(repos.Photo),
 		School: NewSchoolService(repos.School),
+		Exempt: NewVerificationExemptionService(repos.Exemption),
 		Clients: &Clients{
 			Notification: notification.New(config.NotificationAPIURL, config.InternalAPIKey),
 			Payments:     payments.New(config.PaymentsAPIURL, config.InternalAPIKey),

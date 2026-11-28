@@ -8,12 +8,13 @@ import (
 
 // Repositories holds every repository plus the shared Store (pool + transactions).
 type Repositories struct {
-	Store  *Store
-	Auth   AuthRepository
-	User   UserRepository
-	Note   NoteRepository
-	Photo  PhotoRepository
-	School SchoolRepository
+	Store     *Store
+	Auth      AuthRepository
+	User      UserRepository
+	Note      NoteRepository
+	Photo     PhotoRepository
+	School    SchoolRepository
+	Exemption VerificationExemptionRepository
 }
 
 // InitRepositories connects to PostgreSQL, applies migrations and builds the repositories.
@@ -26,12 +27,13 @@ func InitRepositories(ctx context.Context, config utils.AppConfig) (*Repositorie
 		return nil, err
 	}
 	return &Repositories{
-		Store:  store,
-		Auth:   NewAuthRepository(store),
-		User:   NewUserRepository(store),
-		Photo:  NewPhotoRepository(store),
-		Note:   NewNoteRepository(store),
-		School: NewSchoolRepository(store),
+		Store:     store,
+		Auth:      NewAuthRepository(store),
+		User:      NewUserRepository(store),
+		Photo:     NewPhotoRepository(store),
+		Note:      NewNoteRepository(store),
+		School:    NewSchoolRepository(store),
+		Exemption: NewVerificationExemptionRepository(store),
 	}, nil
 }
 

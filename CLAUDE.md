@@ -14,13 +14,13 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 ## Routes
 - Public: `GET /schools`; `POST /auth/signup|login|refresh|forgot-password|reset-password|verify-email|resend-verification`; `GET /auth/google|linkedin|microsoft`, `/auth/{google,linkedin,microsoft}/callback`.
 - User: `POST /auth/logout`; `GET|PUT|DELETE /users/me`; `PUT /users/me/language`; `GET|PUT|DELETE /users/me/photo`.
-- Admin: `GET /admin/users`, `GET|DELETE /admin/users/:id`, `PUT /admin/users/:id/suspend`, `GET|PUT /admin/users/:id/note`, `POST /admin/schools`, `PUT|DELETE /admin/schools/:code`.
+- Admin: `GET /admin/users`, `GET|DELETE /admin/users/:id`, `PUT /admin/users/:id/suspend`, `GET|PUT /admin/users/:id/note`, `POST /admin/schools`, `PUT|DELETE /admin/schools/:code`, `GET|POST /admin/verification-exemptions`, `DELETE /admin/verification-exemptions/:domain`.
 - Internal: `GET /internal/users/:id` (notification-api; payments-api reads `email`, `email_verified` for free grants).
 
 ## Data, peers, events
-- Tables: `users` (`photo` bytea, one square JPEG <= 1 MiB; upload cap 5 MB before resize), `refresh_tokens`, `password_resets`, `email_verifications` (`0010`, same shape as resets), `user_notes`, `schools` (code PK, `name_fr|en|ar`, `position`; seeded by `0009`). `users.email_verified` (`0008`). Latest `0010_email_verifications.sql`.
+- Tables: `users` (`photo` bytea, one square JPEG <= 1 MiB; upload cap 5 MB before resize), `refresh_tokens`, `password_resets`, `email_verifications` (`0010`, same shape as resets), `user_notes`, `schools` (code PK, `name_fr|en|ar`, `position`; seeded by `0009`), `verification_exemptions` (`0011`, `domain` PK, `created_by` admin, not per-user: erasure skips it). `users.email_verified` (`0008`). Latest `0011_verification_exemptions.sql`.
 - Eraser (`pkg/peers/eraser.go`): `DELETE /internal/users/:id` on email, resume, job, notification, chat, tracker, payments (in that order, 15 s each), then deletes the account. One failure keeps the account; retryable.
-- Publishes `user.registered` (`{user_id}`) on the first OAuth sign-in or when a password signup verifies its email (not at signup). Consumes nothing.
+- Publishes `user.registered` (`{user_id}`) on the first OAuth sign-in or when a password signup verifies its email (at signup only for an exempt domain). Consumes nothing.
 - Providers: `core.OAuthProvider` Google (`pkg/google`) + LinkedIn OIDC (`pkg/linkedin`) + Microsoft Entra ID OIDC (`pkg/microsoft`, `common` authority: any tenant + personal accounts), each 503 until its ID/secret are set; `Mailer` Mailgun, else `NoopMailer`.
 - Env: `RABBITMQ_URL`, `FRONTEND_URL`, `ADMIN_EMAIL` + `ADMIN_PASSWORD` (bootstrap first admin), `{NOTIFICATION,PAYMENTS,RESUME,EMAIL,JOB,CHAT,TRACKER}_API_URL`, `GOOGLE_CLIENT_ID|SECRET|REDIRECT_URL`, `LINKEDIN_CLIENT_ID|SECRET|REDIRECT_URL`, `MICROSOFT_CLIENT_ID|SECRET|REDIRECT_URL`, `MAILGUN_API_KEY|DOMAIN|FROM_EMAIL|API_BASE|RATE_LIMIT`.
 
@@ -28,6 +28,7 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 - Roles `candidate` | `admin`. Language `fr` | `en` | `ar` (default `fr`). Suspended = 403 on login and refresh.
 - Unknown-email login burns a dummy bcrypt compare; forgot-password always answers generically; reset code TTL 15 min.
 - Email verification: signup returns 201 `{email, verification_required: true}` and no tokens; a 6-digit code (TTL 15 min, 5 attempts, HMAC-hashed) is emailed. `verify-email` returns the tokens. Login and refresh of an unverified candidate = 403 `email not verified` (login, password right, also resends a code). Resend and login send at most one code per minute; resend always answers generically. Admins never need it (bootstrap marks them verified).
+- Verification exemptions: admins list email domains (exact match of the part after the last `@`, lower-cased, no subdomains; stored trimmed, lower-cased, without leading `@`, must be a hostname with a dot, no `*.`) whose signups skip the code: signup returns 201 with the `verify-email` payload plus `verification_required: false` and `email`, and publishes `user.registered`. `users.email_verified` stays false (no student discount, no free grants). Login and refresh of an unverified user pass while the domain is exempt (checked each time); removing the domain brings back the 403 and the code at login.
 - Code emails (`pkg/mailgun/template.go`) in fr/en/ar from `users.language`, same look as notification-api emails.
 - OAuth: failure redirects to frontend with `error=<provider>_failed`; tokens in URL fragment; OAuth users get a password-less account (random hash); verified email required; sign-in sets `users.email_verified`, carried as JWT claim `email_verified` (payments-api student discount). Password signups are verified by the emailed code.
 - Profile: LinkedIn/GitHub URLs reduced to canonical handles (other hosts refused); phone stored without spaces.
