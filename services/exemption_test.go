@@ -10,6 +10,7 @@ import (
 	"9itchi-account-api/models/api"
 	"9itchi-account-api/models/db"
 	"9itchi-account-api/services/mocks"
+	"9itchi-account-api/utils"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,7 +109,10 @@ func TestSignupWithExemptDomainSignsInWithoutCode(t *testing.T) {
 	assert.Equal(t, []string{"user.registered"}, e.events.names)
 	u, err := e.users.GetByEmail(context.Background(), "ann@iit.ens.tn")
 	require.NoError(t, err)
-	assert.False(t, u.EmailVerified, "the email is not verified: no student discount")
+	assert.False(t, u.EmailVerified, "the account stays unverified: free grants still need a real proof")
+	claims, err := utils.ParseToken(testCfg, res.AccessToken)
+	require.NoError(t, err)
+	assert.True(t, claims.EmailVerified, "the token counts the exempt domain as verified: student discount")
 
 	// Subdomains are not exempt.
 	res, apiErr = e.svc.Signup(context.Background(), api.SignupRequest{Name: "Bob", Email: "bob@etud.iit.ens.tn", Password: goodPassword})
@@ -139,6 +143,9 @@ func TestLoginAndRefreshOfExemptUnverifiedUser(t *testing.T) {
 	assert.Equal(t, 0, e.mailer.Verifications, "no code is resent")
 	tokens, apiErr := e.svc.RefreshToken(ctx, api.RefreshTokenRequest{RefreshToken: login.RefreshToken})
 	require.Nil(t, apiErr)
+	claims, err := utils.ParseToken(testCfg, tokens.AccessToken)
+	require.NoError(t, err)
+	assert.True(t, claims.EmailVerified)
 
 	// The admin removes the domain: the user is blocked again at the next refresh and login.
 	delete(e.exemptions.Domains, "iit.ens.tn")
