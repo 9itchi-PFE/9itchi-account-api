@@ -1,5 +1,5 @@
 # 9itchi Account API
-Auth and identity hub: signup/login, email verification code, JWT access (15 min) + refresh (7 d, hashed, rotated), password reset (Mailgun), Google and LinkedIn sign-in, profile, photo, language, admin users and notes, account erasure across services. Port 8081, DB `users`.
+Auth and identity hub: signup/login, email verification code, JWT access (15 min) + refresh (7 d, hashed, rotated), password reset (Mailgun), Google, LinkedIn and Microsoft sign-in, profile, photo, language, admin users and notes, account erasure across services. Port 8081, DB `users`.
 
 ## Conventions (shared by every 9itchi Go service)
 - `handlers/` thin (validate, authorize, call service, JSON) -> `services/` all logic, returns `(T, *models.ApiError)` -> `repositories/` only Postgres, plain errors (`ErrNotFound`, `ErrConflict`). Error body `{"error": "..."}`.
@@ -12,7 +12,7 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 - Check: `gofmt -l .; go build ./... && go vet ./... && go test ./...`; `go test -tags integration -count=1 ./repositories/...`; `golangci-lint run --build-tags integration`.
 
 ## Routes
-- Public: `GET /schools`; `POST /auth/signup|login|refresh|forgot-password|reset-password|verify-email|resend-verification`; `GET /auth/google|linkedin`, `/auth/{google,linkedin}/callback`.
+- Public: `GET /schools`; `POST /auth/signup|login|refresh|forgot-password|reset-password|verify-email|resend-verification`; `GET /auth/google|linkedin|microsoft`, `/auth/{google,linkedin,microsoft}/callback`.
 - User: `POST /auth/logout`; `GET|PUT|DELETE /users/me`; `PUT /users/me/language`; `GET|PUT|DELETE /users/me/photo`.
 - Admin: `GET /admin/users`, `GET|DELETE /admin/users/:id`, `PUT /admin/users/:id/suspend`, `GET|PUT /admin/users/:id/note`, `POST /admin/schools`, `PUT|DELETE /admin/schools/:code`.
 - Internal: `GET /internal/users/:id` (notification-api; payments-api reads `email`, `email_verified` for free grants).
@@ -21,8 +21,8 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 - Tables: `users` (`photo` bytea, one square JPEG <= 1 MiB; upload cap 5 MB before resize), `refresh_tokens`, `password_resets`, `email_verifications` (`0010`, same shape as resets), `user_notes`, `schools` (code PK, `name_fr|en|ar`, `position`; seeded by `0009`). `users.email_verified` (`0008`). Latest `0010_email_verifications.sql`.
 - Eraser (`pkg/peers/eraser.go`): `DELETE /internal/users/:id` on email, resume, job, notification, chat, tracker, payments (in that order, 15 s each), then deletes the account. One failure keeps the account; retryable.
 - Publishes `user.registered` (`{user_id}`) on the first OAuth sign-in or when a password signup verifies its email (not at signup). Consumes nothing.
-- Providers: `core.OAuthProvider` Google (`pkg/google`) + LinkedIn OIDC (`pkg/linkedin`), each 503 until its ID/secret are set; `Mailer` Mailgun, else `NoopMailer`.
-- Env: `RABBITMQ_URL`, `FRONTEND_URL`, `ADMIN_EMAIL` + `ADMIN_PASSWORD` (bootstrap first admin), `{NOTIFICATION,PAYMENTS,RESUME,EMAIL,JOB,CHAT,TRACKER}_API_URL`, `GOOGLE_CLIENT_ID|SECRET|REDIRECT_URL`, `LINKEDIN_CLIENT_ID|SECRET|REDIRECT_URL`, `MAILGUN_API_KEY|DOMAIN|FROM_EMAIL|API_BASE|RATE_LIMIT`.
+- Providers: `core.OAuthProvider` Google (`pkg/google`) + LinkedIn OIDC (`pkg/linkedin`) + Microsoft Entra ID OIDC (`pkg/microsoft`, `common` authority: any tenant + personal accounts), each 503 until its ID/secret are set; `Mailer` Mailgun, else `NoopMailer`.
+- Env: `RABBITMQ_URL`, `FRONTEND_URL`, `ADMIN_EMAIL` + `ADMIN_PASSWORD` (bootstrap first admin), `{NOTIFICATION,PAYMENTS,RESUME,EMAIL,JOB,CHAT,TRACKER}_API_URL`, `GOOGLE_CLIENT_ID|SECRET|REDIRECT_URL`, `LINKEDIN_CLIENT_ID|SECRET|REDIRECT_URL`, `MICROSOFT_CLIENT_ID|SECRET|REDIRECT_URL`, `MAILGUN_API_KEY|DOMAIN|FROM_EMAIL|API_BASE|RATE_LIMIT`.
 
 ## Domain rules
 - Roles `candidate` | `admin`. Language `fr` | `en` | `ar` (default `fr`). Suspended = 403 on login and refresh.
@@ -37,3 +37,4 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 ## Gotchas
 - `pkg/notification` and `pkg/payments` clients are unused stubs.
 - LinkedIn app keys still to create; check the 7 peer URLs in production before testing deletion.
+- Microsoft: identity read from the ID token of the token endpoint (no signature check; `aud`, `iss` = `https://login.microsoftonline.com/{tid}/v2.0`, `exp` checked). Email trusted only when `xms_edov` is true or `tid` is the personal-account tenant `9188040d-6c67-4c5b-b112-36a304b66dad` (nOAuth); else `microsoft_failed`. Entra app: multi-tenant + personal accounts, optional ID-token claims `email` and `xms_edov`, redirect URI = `MICROSOFT_REDIRECT_URL`. Microsoft creds still pending.

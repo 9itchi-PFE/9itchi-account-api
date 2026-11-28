@@ -5,6 +5,7 @@ import (
 	"9itchi-account-api/pkg/google"
 	"9itchi-account-api/pkg/linkedin"
 	"9itchi-account-api/pkg/mailgun"
+	"9itchi-account-api/pkg/microsoft"
 	"9itchi-account-api/pkg/notification"
 	"9itchi-account-api/pkg/payments"
 	"9itchi-account-api/pkg/peers"
@@ -39,6 +40,10 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 	if config.LinkedInClientID != "" && config.LinkedInClientSecret != "" {
 		linkedinOAuth = linkedin.New(config.LinkedInClientID, config.LinkedInClientSecret, config.LinkedInRedirectURL)
 	}
+	var microsoftOAuth core.OAuthProvider
+	if config.MicrosoftClientID != "" && config.MicrosoftClientSecret != "" {
+		microsoftOAuth = microsoft.New(config.MicrosoftClientID, config.MicrosoftClientSecret, config.MicrosoftRedirectURL)
+	}
 	var mailer core.Mailer = core.NoopMailer{}
 	if config.MailgunAPIKey != "" && config.MailgunDomain != "" {
 		mailer = core.AsyncMailer{
@@ -55,7 +60,7 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 		utils.Logger.Info("mailgun not configured: password reset mails are disabled")
 	}
 	return &Services{
-		Auth: NewAuthService(config, repos.User, repos.Auth, repos.Store, mailer, googleOAuth, linkedinOAuth, core.NewPublisher(config.RabbitMQURL)),
+		Auth: NewAuthService(config, repos.User, repos.Auth, repos.Store, mailer, googleOAuth, linkedinOAuth, microsoftOAuth, core.NewPublisher(config.RabbitMQURL)),
 		// Email first, so that nothing scheduled leaves while the rest goes; payments last, it only stops the renewal.
 		User: NewUserService(repos.User, repos.Auth, repos.Store,
 			peers.NewEraser("email", config.EmailAPIURL, config.InternalAPIKey),
