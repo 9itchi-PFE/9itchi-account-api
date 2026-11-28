@@ -48,12 +48,14 @@ type userService struct {
 	repo   repositories.UserRepository
 	tokens repositories.AuthRepository
 	tx     repositories.Transactor
+	// exemptions are the domains that skip the verification code: they count as verified for payments-api.
+	exemptions repositories.VerificationExemptionRepository
 	// erasers are the other services that keep data about a user, in the order they are asked to erase it.
 	erasers []core.UserEraser
 }
 
-func NewUserService(repo repositories.UserRepository, tokens repositories.AuthRepository, tx repositories.Transactor, erasers ...core.UserEraser) UserService {
-	return &userService{repo: repo, tokens: tokens, tx: tx, erasers: erasers}
+func NewUserService(repo repositories.UserRepository, tokens repositories.AuthRepository, tx repositories.Transactor, exemptions repositories.VerificationExemptionRepository, erasers ...core.UserEraser) UserService {
+	return &userService{repo: repo, tokens: tokens, tx: tx, exemptions: exemptions, erasers: erasers}
 }
 
 func notFound() *models.ApiError { return apiError(http.StatusNotFound, "user not found") }
@@ -249,5 +251,13 @@ func (s *userService) InternalGetUser(ctx context.Context, id string) (*api.Inte
 		return nil, apiErr
 	}
 	res := mapping.UserToInternal(u)
+	// An exempt domain counts as verified (payments-api free grants), as in the access token; the column is not changed.
+	if !res.EmailVerified {
+		exempt, err := s.exemptions.Exists(ctx, emailDomain(u.Email))
+		if err != nil {
+			return nil, internalError("exemption lookup", err)
+		}
+		res.EmailVerified = exempt
+	}
 	return &res, nil
 }

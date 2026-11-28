@@ -24,11 +24,12 @@ type userEnv struct {
 	svc    UserService
 	users  *mocks.UserRepo
 	tokens *mocks.AuthRepo
+	exempt *mocks.ExemptionRepo
 }
 
 func newUserEnv() *userEnv {
-	e := &userEnv{users: mocks.NewUserRepo(), tokens: mocks.NewAuthRepo()}
-	e.svc = NewUserService(e.users, e.tokens, mocks.Transactor{})
+	e := &userEnv{users: mocks.NewUserRepo(), tokens: mocks.NewAuthRepo(), exempt: mocks.NewExemptionRepo()}
+	e.svc = NewUserService(e.users, e.tokens, mocks.Transactor{}, e.exempt)
 	e.users.Add(&db.User{ID: userID, Name: "Ann", Email: "ann@example.com", PasswordHash: "x", Role: db.RoleCandidate, Status: db.StatusActive})
 	e.users.Add(&db.User{ID: adminID, Name: "Root", Email: "root@example.com", PasswordHash: "x", Role: db.RoleAdmin, Status: db.StatusActive})
 	return e
@@ -144,6 +145,19 @@ func TestGetUserAndInternal(t *testing.T) {
 	_, apiErr = e.svc.InternalGetUser(context.Background(), "33333333-3333-4333-8333-333333333333")
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusNotFound, apiErr.Code)
+
+	// An exempt domain counts as verified for payments-api (free grants), without touching the column.
+	e.exempt.Domains["example.com"] = &db.VerificationExemption{Domain: "example.com"}
+	in, apiErr = e.svc.InternalGetUser(context.Background(), userID)
+	require.Nil(t, apiErr)
+	assert.True(t, in.EmailVerified)
+	u, _ := e.users.GetByID(context.Background(), userID)
+	assert.False(t, u.EmailVerified)
+
+	e.exempt.Err = errors.New("boom")
+	_, apiErr = e.svc.InternalGetUser(context.Background(), userID)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusInternalServerError, apiErr.Code)
 }
 
 func TestSuspendUser(t *testing.T) {
@@ -235,7 +249,7 @@ func TestDeleteErasesEverywhereFirst(t *testing.T) {
 	}
 	add()
 	email, resume := fakeEraser{name: "email", log: &calls}, fakeEraser{name: "resume", log: &calls}
-	svc := NewUserService(users, tokens, mocks.Transactor{}, email, resume)
+	svc := NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), email, resume)
 
 	_, apiErr := svc.DeleteMe(context.Background(), userID)
 	require.Nil(t, apiErr)
@@ -255,7 +269,7 @@ func TestDeleteErasesEverywhereFirst(t *testing.T) {
 	add()
 	failing := fakeEraser{name: "resume", log: &calls, err: assert.AnError}
 	last := fakeEraser{name: "payments", log: &calls}
-	svc = NewUserService(users, tokens, mocks.Transactor{}, email, failing, last)
+	svc = NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), email, failing, last)
 	_, apiErr = svc.DeleteMe(context.Background(), userID)
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusBadGateway, apiErr.Code)
@@ -266,7 +280,7 @@ func TestDeleteErasesEverywhereFirst(t *testing.T) {
 
 	// Sent again once the service is back: everything is asked again, and the account goes.
 	calls = nil
-	svc = NewUserService(users, tokens, mocks.Transactor{}, email, resume, last)
+	svc = NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), email, resume, last)
 	_, apiErr = svc.DeleteMe(context.Background(), userID)
 	require.Nil(t, apiErr)
 	assert.Len(t, calls, 3)
