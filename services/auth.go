@@ -46,7 +46,8 @@ const (
 
 // AuthService holds all business logic for auth. Handlers stay thin.
 type AuthService interface {
-	// POST /auth/signup: create a candidate account and email it a verification code (no session until verified)
+	// POST /auth/signup: create a candidate account and email it a verification code (no session until verified);
+	// an exempt email domain gets no code and is signed in at once (email still unverified)
 	Signup(ctx context.Context, req api.SignupRequest) (*api.VerificationRequiredResponse, *models.ApiError)
 	// POST /auth/verify-email: check the code, mark the email verified and sign the user in
 	VerifyEmail(ctx context.Context, req api.VerifyEmailRequest) (*api.AuthResponse, *models.ApiError)
@@ -79,23 +80,24 @@ type AuthService interface {
 }
 
 type authService struct {
-	cfg       utils.AppConfig
-	users     repositories.UserRepository
-	repo      repositories.AuthRepository
-	tx        repositories.Transactor
-	mailer    core.Mailer
-	google    core.OAuthProvider
-	linkedin  core.OAuthProvider
-	microsoft core.OAuthProvider
-	events    core.Publisher
+	cfg        utils.AppConfig
+	users      repositories.UserRepository
+	repo       repositories.AuthRepository
+	tx         repositories.Transactor
+	exemptions repositories.VerificationExemptionRepository
+	mailer     core.Mailer
+	google     core.OAuthProvider
+	linkedin   core.OAuthProvider
+	microsoft  core.OAuthProvider
+	events     core.Publisher
 }
 
 // NewAuthService builds the service. events may be nil: registrations are then only logged.
-func NewAuthService(cfg utils.AppConfig, users repositories.UserRepository, repo repositories.AuthRepository, tx repositories.Transactor, mailer core.Mailer, google, linkedin, microsoft core.OAuthProvider, events core.Publisher) AuthService {
+func NewAuthService(cfg utils.AppConfig, users repositories.UserRepository, repo repositories.AuthRepository, tx repositories.Transactor, exemptions repositories.VerificationExemptionRepository, mailer core.Mailer, google, linkedin, microsoft core.OAuthProvider, events core.Publisher) AuthService {
 	if events == nil {
 		events = core.LogPublisher{}
 	}
-	return &authService{cfg: cfg, users: users, repo: repo, tx: tx, mailer: mailer, google: google, linkedin: linkedin, microsoft: microsoft, events: events}
+	return &authService{cfg: cfg, users: users, repo: repo, tx: tx, exemptions: exemptions, mailer: mailer, google: google, linkedin: linkedin, microsoft: microsoft, events: events}
 }
 
 // registered tells the other services a student account now exists. The payload is the id only: no name, no email.
@@ -135,6 +137,12 @@ func (s *authService) issueTokens(ctx context.Context, u *db.User) (access, refr
 // needsVerification is true for an account that has not proved it owns its email: a password signup before its code.
 // Admins are created by the platform and never need it.
 func needsVerification(u *db.User) bool { return !u.EmailVerified && u.Role != db.RoleAdmin }
+
+// exempt tells whether the domain of the email is on the admin list of domains that skip the verification code.
+// It is checked at each signup, login and refresh: removing a domain blocks its unverified users again.
+func (s *authService) exempt(ctx context.Context, email string) (bool, error) {
+	return s.exemptions.Exists(ctx, emailDomain(email))
+}
 
 // sendVerification emails a new code to an unverified user, unless one was sent less than a minute ago (a user
 // clicking twice, or a login loop, must not flood the mailbox). Failures are logged only.
@@ -190,6 +198,21 @@ func (s *authService) Signup(ctx context.Context, req api.SignupRequest) (*api.V
 	}
 	if err != nil {
 		return nil, internalError("signup create", err)
+	}
+	exempt, err := s.exempt(ctx, user.Email)
+	if err != nil {
+		// The account exists already: fall back to the code rather than fail the signup.
+		utils.Logger.Error("signup exemption", zap.Error(err))
+	}
+	if exempt {
+		// No code for an exempt domain: signed in at once, the email stays unverified (no student discount).
+		s.registered(ctx, user)
+		access, refresh, err := s.issueTokens(ctx, user)
+		if err != nil {
+			return nil, internalError("signup tokens", err)
+		}
+		return &api.VerificationRequiredResponse{Email: user.Email, VerificationRequired: false,
+			AuthResponse: &api.AuthResponse{User: mapping.UserToResponse(user), AccessToken: access, RefreshToken: refresh}}, nil
 	}
 	// The account exists for the other services only once its email is verified (VerifyEmail publishes it).
 	s.sendVerification(ctx, user)
@@ -284,9 +307,15 @@ func (s *authService) Login(ctx context.Context, req api.LoginRequest) (*api.Aut
 		return nil, apiError(http.StatusForbidden, "account suspended")
 	}
 	if needsVerification(user) {
-		// The password is right: send a fresh code so the screen that follows can be used at once.
-		s.sendVerification(ctx, user)
-		return nil, apiError(http.StatusForbidden, errNotVerified)
+		exempt, err := s.exempt(ctx, user.Email)
+		if err != nil {
+			return nil, internalError("login exemption", err)
+		}
+		if !exempt {
+			// The password is right: send a fresh code so the screen that follows can be used at once.
+			s.sendVerification(ctx, user)
+			return nil, apiError(http.StatusForbidden, errNotVerified)
+		}
 	}
 	access, refresh, err := s.issueTokens(ctx, user)
 	if err != nil {
@@ -321,8 +350,14 @@ func (s *authService) RefreshToken(ctx context.Context, req api.RefreshTokenRequ
 		return nil, apiError(http.StatusForbidden, "account suspended")
 	}
 	if needsVerification(user) {
-		// A session opened before verification was required ends here.
-		return nil, apiError(http.StatusForbidden, errNotVerified)
+		exempt, err := s.exempt(ctx, user.Email)
+		if err != nil {
+			return nil, internalError("refresh exemption", err)
+		}
+		if !exempt {
+			// A session opened before verification was required, or while the domain was exempt, ends here.
+			return nil, apiError(http.StatusForbidden, errNotVerified)
+		}
 	}
 	access, refresh, err := s.issueTokens(ctx, user)
 	if err != nil {

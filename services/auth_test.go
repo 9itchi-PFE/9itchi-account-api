@@ -29,11 +29,12 @@ var testCfg = utils.AppConfig{
 const goodPassword = "Passw0rdX"
 
 type authEnv struct {
-	svc    AuthService
-	users  *mocks.UserRepo
-	repo   *mocks.AuthRepo
-	mailer *mocks.Mailer
-	events *recordedEvents
+	svc        AuthService
+	users      *mocks.UserRepo
+	repo       *mocks.AuthRepo
+	exemptions *mocks.ExemptionRepo
+	mailer     *mocks.Mailer
+	events     *recordedEvents
 	// profile/exchangeErr drive the fake Google; exchangedCode records the code it received.
 	profile       core.GoogleProfile
 	exchangeErr   error
@@ -41,7 +42,7 @@ type authEnv struct {
 }
 
 func newAuthEnv(cfg utils.AppConfig) *authEnv {
-	e := &authEnv{users: mocks.NewUserRepo(), repo: mocks.NewAuthRepo(), mailer: &mocks.Mailer{}, events: &recordedEvents{}}
+	e := &authEnv{users: mocks.NewUserRepo(), repo: mocks.NewAuthRepo(), exemptions: mocks.NewExemptionRepo(), mailer: &mocks.Mailer{}, events: &recordedEvents{}}
 	google := mocks.GoogleOAuth{
 		AuthURLFn: func(state string) string { return "https://accounts.example/consent?state=" + state },
 		ExchangeFn: func(_ context.Context, code string) (core.GoogleProfile, error) {
@@ -49,7 +50,7 @@ func newAuthEnv(cfg utils.AppConfig) *authEnv {
 			return e.profile, e.exchangeErr
 		},
 	}
-	e.svc = NewAuthService(cfg, e.users, e.repo, mocks.Transactor{}, e.mailer, google, google, google, e.events)
+	e.svc = NewAuthService(cfg, e.users, e.repo, mocks.Transactor{}, e.exemptions, e.mailer, google, google, google, e.events)
 	return e
 }
 
@@ -350,7 +351,7 @@ func TestLinkedInSignIn(t *testing.T) {
 	assert.GreaterOrEqual(t, len(res.State), 32)
 	assert.Contains(t, res.URL, "state="+res.State)
 
-	svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil, nil)
+	svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, mocks.NewExemptionRepo(), &mocks.Mailer{}, nil, nil, nil, nil)
 	_, apiErr = svc.LinkedInSignIn(context.Background())
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)
@@ -367,7 +368,7 @@ func TestMicrosoftSignIn(t *testing.T) {
 	assert.GreaterOrEqual(t, len(res.State), 32)
 	assert.Contains(t, res.URL, "state="+res.State)
 
-	svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil, nil)
+	svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, mocks.NewExemptionRepo(), &mocks.Mailer{}, nil, nil, nil, nil)
 	_, apiErr = svc.MicrosoftSignIn(context.Background())
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)
@@ -389,7 +390,7 @@ func TestGoogleSignIn(t *testing.T) {
 	})
 
 	t.Run("unavailable when unconfigured", func(t *testing.T) {
-		svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, &mocks.Mailer{}, nil, nil, nil, nil)
+		svc := NewAuthService(testCfg, mocks.NewUserRepo(), mocks.NewAuthRepo(), mocks.Transactor{}, mocks.NewExemptionRepo(), &mocks.Mailer{}, nil, nil, nil, nil)
 		_, apiErr := svc.GoogleSignIn(context.Background())
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusServiceUnavailable, apiErr.Code)

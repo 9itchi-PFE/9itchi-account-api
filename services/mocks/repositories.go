@@ -4,6 +4,7 @@ package mocks
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"9itchi-account-api/core"
@@ -381,4 +382,62 @@ func (g GoogleOAuth) AuthURL(state string) string { return g.AuthURLFn(state) }
 
 func (g GoogleOAuth) Exchange(ctx context.Context, code string) (core.GoogleProfile, error) {
 	return g.ExchangeFn(ctx, code)
+}
+
+// ExemptionRepo is an in-memory VerificationExemptionRepository. Err, when set, is returned by every method.
+type ExemptionRepo struct {
+	Err     error
+	Domains map[string]*db.VerificationExemption
+}
+
+func NewExemptionRepo(domains ...string) *ExemptionRepo {
+	m := &ExemptionRepo{Domains: map[string]*db.VerificationExemption{}}
+	for _, d := range domains {
+		m.Domains[d] = &db.VerificationExemption{Domain: d, CreatedAt: time.Now()}
+	}
+	return m
+}
+
+func (m *ExemptionRepo) List(context.Context) ([]db.VerificationExemption, error) {
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	out := make([]db.VerificationExemption, 0, len(m.Domains))
+	for _, e := range m.Domains {
+		out = append(out, *e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
+	return out, nil
+}
+
+func (m *ExemptionRepo) Create(_ context.Context, e *db.VerificationExemption) (*db.VerificationExemption, error) {
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	if _, ok := m.Domains[e.Domain]; ok {
+		return nil, repositories.ErrConflict
+	}
+	c := *e
+	c.CreatedAt = time.Now()
+	m.Domains[e.Domain] = &c
+	return &c, nil
+}
+
+func (m *ExemptionRepo) Delete(_ context.Context, domain string) error {
+	if m.Err != nil {
+		return m.Err
+	}
+	if _, ok := m.Domains[domain]; !ok {
+		return repositories.ErrNotFound
+	}
+	delete(m.Domains, domain)
+	return nil
+}
+
+func (m *ExemptionRepo) Exists(_ context.Context, domain string) (bool, error) {
+	if m.Err != nil {
+		return false, m.Err
+	}
+	_, ok := m.Domains[domain]
+	return ok, nil
 }

@@ -22,10 +22,12 @@ type ResendVerificationRequest struct {
 	Email string `json:"email" binding:"required,email,max=254"`
 }
 
-// VerificationRequiredResponse is returned by signup: the account exists, a code was emailed, no session yet.
+// VerificationRequiredResponse is returned by signup: the account exists, a code was emailed, no session yet. For an
+// email domain exempt from the code, VerificationRequired is false and the embedded AuthResponse carries the session.
 type VerificationRequiredResponse struct {
 	Email                string `json:"email"`
 	VerificationRequired bool   `json:"verification_required"`
+	*AuthResponse
 }
 
 // LoginRequest is the validated body of Login.
