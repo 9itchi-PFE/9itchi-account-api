@@ -230,11 +230,16 @@ func (m *AuthRepo) ConsumeRefreshToken(_ context.Context, hash string) (*db.Refr
 		return nil, m.Err
 	}
 	t, ok := m.Tokens[hash]
-	if !ok || t.RevokedAt != nil || !t.ExpiresAt.After(time.Now()) {
+	if !ok || !t.ExpiresAt.After(time.Now()) {
 		return nil, repositories.ErrNotFound
 	}
 	now := time.Now()
-	t.RevokedAt = &now
+	switch {
+	case t.RevokedAt == nil:
+		t.RevokedAt, t.RotatedAt = &now, &now
+	case t.RotatedAt == nil || now.Sub(*t.RotatedAt) > repositories.RefreshGrace:
+		return nil, repositories.ErrNotFound
+	}
 	c := *t
 	return &c, nil
 }
@@ -243,9 +248,8 @@ func (m *AuthRepo) RevokeRefreshToken(_ context.Context, userID, hash string) er
 	if m.Err != nil {
 		return m.Err
 	}
-	if t, ok := m.Tokens[hash]; ok && t.UserID == userID && t.RevokedAt == nil {
-		now := time.Now()
-		t.RevokedAt = &now
+	if t, ok := m.Tokens[hash]; ok && t.UserID == userID {
+		m.revoke(t, time.Now())
 	}
 	return nil
 }
@@ -256,11 +260,18 @@ func (m *AuthRepo) RevokeAllRefreshTokens(_ context.Context, userID string) erro
 	}
 	now := time.Now()
 	for _, t := range m.Tokens {
-		if t.UserID == userID && t.RevokedAt == nil {
-			t.RevokedAt = &now
+		if t.UserID == userID {
+			m.revoke(t, now)
 		}
 	}
 	return nil
+}
+
+func (m *AuthRepo) revoke(t *db.RefreshToken, now time.Time) {
+	if t.RevokedAt == nil {
+		t.RevokedAt = &now
+	}
+	t.RotatedAt = nil
 }
 
 func (m *AuthRepo) CreatePasswordReset(_ context.Context, userID, codeHash string, exp time.Time) error {

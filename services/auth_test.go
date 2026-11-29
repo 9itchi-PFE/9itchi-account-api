@@ -13,6 +13,7 @@ import (
 	"9itchi-account-api/models"
 	"9itchi-account-api/models/api"
 	"9itchi-account-api/models/db"
+	"9itchi-account-api/repositories"
 	"9itchi-account-api/services/mocks"
 	"9itchi-account-api/utils"
 
@@ -163,12 +164,33 @@ func TestRefreshRotation(t *testing.T) {
 	assert.NotEqual(t, login.RefreshToken, res.RefreshToken)
 	assert.NotNil(t, e.repo.Tokens[hashToken(login.RefreshToken)].RevokedAt, "old token revoked")
 
+	// A lost response: the same token is accepted again inside the grace window, not after it.
 	_, apiErr = e.svc.RefreshToken(context.Background(), api.RefreshTokenRequest{RefreshToken: login.RefreshToken})
-	require.NotNil(t, apiErr, "old token cannot be reused")
+	assert.Nil(t, apiErr, "rotated token replays inside the grace window")
+	old := time.Now().Add(-repositories.RefreshGrace - time.Second)
+	e.repo.Tokens[hashToken(login.RefreshToken)].RotatedAt = &old
+	_, apiErr = e.svc.RefreshToken(context.Background(), api.RefreshTokenRequest{RefreshToken: login.RefreshToken})
+	require.NotNil(t, apiErr, "old token cannot be reused after the grace window")
 	assert.Equal(t, http.StatusUnauthorized, apiErr.Code)
 
 	_, apiErr = e.svc.RefreshToken(context.Background(), api.RefreshTokenRequest{RefreshToken: res.RefreshToken})
 	assert.Nil(t, apiErr, "new token works")
+}
+
+func TestRotatedTokenDiesWithLogoutAndSuspension(t *testing.T) {
+	e := newAuthEnv(testCfg)
+	u := e.addUser(t, "ann@example.com", db.StatusActive)
+	login, _ := e.svc.Login(context.Background(), api.LoginRequest{Email: "ann@example.com", Password: goodPassword})
+	res, apiErr := e.svc.RefreshToken(context.Background(), api.RefreshTokenRequest{RefreshToken: login.RefreshToken})
+	require.Nil(t, apiErr)
+
+	_, apiErr = e.svc.Logout(context.Background(), u.ID, api.LogoutRequest{})
+	require.Nil(t, apiErr)
+	for _, tok := range []string{login.RefreshToken, res.RefreshToken} {
+		_, apiErr = e.svc.RefreshToken(context.Background(), api.RefreshTokenRequest{RefreshToken: tok})
+		require.NotNil(t, apiErr, "logout also ends the grace window")
+		assert.Equal(t, http.StatusUnauthorized, apiErr.Code)
+	}
 }
 
 func TestRefreshRejects(t *testing.T) {

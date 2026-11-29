@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"9itchi-account-api/models/db"
@@ -12,10 +13,12 @@ import (
 // AuthRepository is the only layer that touches PostgreSQL for refresh tokens and password resets.
 type AuthRepository interface {
 	CreateRefreshToken(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error
-	// ConsumeRefreshToken atomically revokes a stored, unrevoked, unexpired token. ErrNotFound otherwise.
+	// ConsumeRefreshToken atomically spends a stored, unrevoked, unexpired token. A token spent by a rotation is still
+	// accepted for RefreshGrace, so a lost response does not end the session. ErrNotFound otherwise.
 	ConsumeRefreshToken(ctx context.Context, tokenHash string) (*db.RefreshToken, error)
-	// RevokeRefreshToken revokes one token of the user (idempotent).
+	// RevokeRefreshToken revokes one token of the user for good, grace included (idempotent).
 	RevokeRefreshToken(ctx context.Context, userID, tokenHash string) error
+	// RevokeAllRefreshTokens revokes every token of the user for good, grace included.
 	RevokeAllRefreshTokens(ctx context.Context, userID string) error
 	// CreatePasswordReset replaces any previous reset of the user.
 	CreatePasswordReset(ctx context.Context, userID, codeHash string, expiresAt time.Time) error
@@ -54,17 +57,34 @@ func (r *authRepository) CreateRefreshToken(ctx context.Context, userID, tokenHa
 	return MapError(err)
 }
 
+// RefreshGrace is how long a rotated refresh token is still accepted (a response lost on the way back).
+const RefreshGrace = 30 * time.Second
+
+const refreshColumns = `id, user_id, token_hash, expires_at, revoked_at, rotated_at, created_at`
+
 func (r *authRepository) ConsumeRefreshToken(ctx context.Context, tokenHash string) (*db.RefreshToken, error) {
 	ctx, cancel := QueryTimeout(ctx)
 	defer cancel()
 	rows, err := r.store.Conn(ctx).Query(ctx,
-		`UPDATE refresh_tokens SET revoked_at = now()
+		`UPDATE refresh_tokens SET revoked_at = now(), rotated_at = now()
 		 WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
-		 RETURNING id, user_id, token_hash, expires_at, revoked_at, created_at`, tokenHash)
+		 RETURNING `+refreshColumns, tokenHash)
 	if err != nil {
 		return nil, MapError(err)
 	}
 	t, err := pgx.CollectOneRow(rows, pgx.RowToAddrOfStructByName[db.RefreshToken])
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return t, MapError(err)
+	}
+	// Already rotated: replay it inside the grace window (rotated_at is cleared by a logout or suspension).
+	rows, err = r.store.Conn(ctx).Query(ctx,
+		`SELECT `+refreshColumns+` FROM refresh_tokens
+		 WHERE token_hash = $1 AND rotated_at > now() - make_interval(secs => $2) AND expires_at > now()`,
+		tokenHash, RefreshGrace.Seconds())
+	if err != nil {
+		return nil, MapError(err)
+	}
+	t, err = pgx.CollectOneRow(rows, pgx.RowToAddrOfStructByName[db.RefreshToken])
 	return t, MapError(err)
 }
 
@@ -72,7 +92,8 @@ func (r *authRepository) RevokeRefreshToken(ctx context.Context, userID, tokenHa
 	ctx, cancel := QueryTimeout(ctx)
 	defer cancel()
 	_, err := r.store.Conn(ctx).Exec(ctx,
-		`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND token_hash = $2 AND revoked_at IS NULL`, userID, tokenHash)
+		`UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, now()), rotated_at = NULL
+		 WHERE user_id = $1 AND token_hash = $2 AND (revoked_at IS NULL OR rotated_at IS NOT NULL)`, userID, tokenHash)
 	return MapError(err)
 }
 
@@ -80,7 +101,8 @@ func (r *authRepository) RevokeAllRefreshTokens(ctx context.Context, userID stri
 	ctx, cancel := QueryTimeout(ctx)
 	defer cancel()
 	_, err := r.store.Conn(ctx).Exec(ctx,
-		`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, userID)
+		`UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, now()), rotated_at = NULL
+		 WHERE user_id = $1 AND (revoked_at IS NULL OR rotated_at IS NOT NULL)`, userID)
 	return MapError(err)
 }
 
