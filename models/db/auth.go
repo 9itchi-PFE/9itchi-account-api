@@ -2,13 +2,15 @@ package db
 
 import "time"
 
-// RefreshToken maps table refresh_tokens (only the sha256 hash of the token is stored).
+// RefreshToken maps table refresh_tokens (only the sha256 hash of the token is stored). RotatedAt is set when a
+// rotation spent the token; a logout or suspension clears it, which ends the grace window.
 type RefreshToken struct {
 	ID        string     `db:"id"`
 	UserID    string     `db:"user_id"`
 	TokenHash string     `db:"token_hash"`
 	ExpiresAt time.Time  `db:"expires_at"`
 	RevokedAt *time.Time `db:"revoked_at"`
+	RotatedAt *time.Time `db:"rotated_at"`
 	CreatedAt time.Time  `db:"created_at"`
 }
 
