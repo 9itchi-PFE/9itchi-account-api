@@ -20,6 +20,8 @@ type UserResponse struct {
 	Language   string    `json:"language"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// LastLoginAt is null when the user never signed in.
+	LastLoginAt *time.Time `json:"last_login_at"`
 }
 
 // InternalUserResponse is the minimal user view served to peer services.
