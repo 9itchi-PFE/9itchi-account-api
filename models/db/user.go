@@ -37,4 +37,6 @@ type User struct {
 	Language  string    `db:"language" json:"language"`
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
+	// LastLoginAt is when the user last signed in or was kept signed in; nil if never.
+	LastLoginAt *time.Time `db:"last_login_at" json:"last_login_at"`
 }

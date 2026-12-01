@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"9itchi-account-api/models/db"
 
@@ -153,6 +154,26 @@ func TestAdminExists(t *testing.T) {
 	ok, err = repo.AdminExists(ctx)
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+func TestUserLastLoginIsTheNewestRefreshToken(t *testing.T) {
+	store := newTestStore(t)
+	users, auth := NewUserRepository(store), NewAuthRepository(store)
+	ctx := context.Background()
+	u, err := users.Create(ctx, newUser("ann@example.com"))
+	require.NoError(t, err)
+	assert.Nil(t, u.LastLoginAt, "never signed in")
+
+	require.NoError(t, auth.CreateRefreshToken(ctx, u.ID, "old", time.Now().Add(time.Hour)))
+	require.NoError(t, auth.CreateRefreshToken(ctx, u.ID, "new", time.Now().Add(time.Hour)))
+	_, err = store.Conn(ctx).Exec(ctx, `UPDATE refresh_tokens SET created_at = now() - interval '2 days' WHERE token_hash = 'old'`)
+	require.NoError(t, err)
+
+	list, _, err := users.List(ctx, UserFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.NotNil(t, list[0].LastLoginAt)
+	assert.WithinDuration(t, time.Now(), *list[0].LastLoginAt, time.Minute)
 }
 
 func TestUserListFilters(t *testing.T) {
