@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"9itchi-account-api/core"
 	"9itchi-account-api/models"
@@ -174,6 +175,17 @@ func (s *userService) ListUsers(ctx context.Context, _ string, req api.ListUsers
 	if len(q) > 100 {
 		return nil, badRequest("q too long")
 	}
+	if req.Sort != "" && req.Sort != repositories.SortLastLogin {
+		return nil, badRequest("invalid sort")
+	}
+	var after *time.Time
+	if req.CreatedAfter != "" {
+		t, err := time.Parse(time.RFC3339, req.CreatedAfter)
+		if err != nil {
+			return nil, badRequest("invalid created_after")
+		}
+		after = &t
+	}
 	page, size := req.Page, req.PageSize
 	if page < 1 {
 		page = 1
@@ -185,7 +197,7 @@ func (s *userService) ListUsers(ctx context.Context, _ string, req api.ListUsers
 		size = maxPageSize
 	}
 	users, total, err := s.repo.List(ctx, repositories.UserFilter{
-		Q: q, Role: req.Role, Status: req.Status, Limit: size, Offset: (page - 1) * size,
+		Q: q, Role: req.Role, Status: req.Status, Sort: req.Sort, CreatedAfter: after, Limit: size, Offset: (page - 1) * size,
 	})
 	if err != nil {
 		return nil, internalError("user list", err)

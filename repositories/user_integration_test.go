@@ -176,6 +176,41 @@ func TestUserLastLoginIsTheNewestRefreshToken(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), *list[0].LastLoginAt, time.Minute)
 }
 
+func TestUserListSortAndCreatedAfter(t *testing.T) {
+	store := newTestStore(t)
+	users, auth := NewUserRepository(store), NewAuthRepository(store)
+	ctx := context.Background()
+	mk := func(email string, signedUp string, signedIn string) {
+		u, err := users.Create(ctx, newUser(email))
+		require.NoError(t, err)
+		_, err = store.Conn(ctx).Exec(ctx, `UPDATE users SET created_at = $2::timestamptz WHERE id = $1`, u.ID, signedUp)
+		require.NoError(t, err)
+		if signedIn != "" {
+			require.NoError(t, auth.CreateRefreshToken(ctx, u.ID, email, time.Now().Add(time.Hour)))
+			_, err = store.Conn(ctx).Exec(ctx, `UPDATE refresh_tokens SET created_at = $2::timestamptz WHERE token_hash = $1`, email, signedIn)
+			require.NoError(t, err)
+		}
+	}
+	mk("old@example.com", "2026-01-01T10:00:00Z", "2026-03-01T10:00:00Z")
+	mk("recent@example.com", "2026-01-02T10:00:00Z", "2026-03-05T10:00:00Z")
+	mk("never-a@example.com", "2026-01-03T10:00:00Z", "")
+	mk("never-b@example.com", "2026-01-04T10:00:00Z", "")
+
+	list, _, err := users.List(ctx, UserFilter{Sort: SortLastLogin, Limit: 10})
+	require.NoError(t, err)
+	var got []string
+	for _, u := range list {
+		got = append(got, u.Email)
+	}
+	assert.Equal(t, []string{"recent@example.com", "old@example.com", "never-b@example.com", "never-a@example.com"}, got)
+
+	after := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	fresh, total, err := users.List(ctx, UserFilter{CreatedAfter: &after, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, 2, total, "only the accounts created after the instant, strictly")
+	assert.Len(t, fresh, 1)
+}
+
 func TestUserListFilters(t *testing.T) {
 	store := newTestStore(t)
 	repo := NewUserRepository(store)

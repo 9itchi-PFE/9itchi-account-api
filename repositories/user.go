@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"9itchi-account-api/models/db"
 
@@ -35,8 +36,22 @@ type UserFilter struct {
 	Q      string
 	Role   string
 	Status string
-	Limit  int
-	Offset int
+	// Sort is SortLastLogin, or empty for the newest sign-up first.
+	Sort string
+	// CreatedAfter keeps only the accounts created after this instant; nil keeps all.
+	CreatedAfter *time.Time
+	Limit        int
+	Offset       int
+}
+
+// SortLastLogin lists the most recent sign-in first; users who never signed in come last, newest sign-up first.
+const SortLastLogin = "last_login"
+
+func (f UserFilter) orderBy() string {
+	if f.Sort == SortLastLogin {
+		return "last_login_at DESC NULLS LAST, created_at DESC, id"
+	}
+	return "created_at DESC, id"
 }
 
 // UserRepository is the only layer that touches PostgreSQL for user data.
@@ -149,18 +164,18 @@ func (r *userRepository) Delete(ctx context.Context, id string) error {
 
 // userWhere matches name/email by case-insensitive substring (strpos, so no LIKE wildcard escaping is needed).
 const userWhere = `WHERE ($1::text = '' OR strpos(lower(name), lower($1::text)) > 0 OR strpos(email, lower($1::text)) > 0)
-  AND ($2::text = '' OR role = $2::text) AND ($3::text = '' OR status = $3::text)`
+  AND ($2::text = '' OR role = $2::text) AND ($3::text = '' OR status = $3::text) AND ($4::timestamptz IS NULL OR created_at > $4::timestamptz)`
 
 func (r *userRepository) List(ctx context.Context, f UserFilter) ([]db.User, int, error) {
 	ctx, cancel := QueryTimeout(ctx)
 	defer cancel()
 	var total int
-	if err := r.store.Conn(ctx).QueryRow(ctx, `SELECT count(*) FROM users `+userWhere, f.Q, f.Role, f.Status).Scan(&total); err != nil {
+	if err := r.store.Conn(ctx).QueryRow(ctx, `SELECT count(*) FROM users `+userWhere, f.Q, f.Role, f.Status, f.CreatedAfter).Scan(&total); err != nil {
 		return nil, 0, MapError(err)
 	}
 	rows, err := r.store.Conn(ctx).Query(ctx,
-		`SELECT `+userColumns+` FROM users `+userWhere+` ORDER BY created_at DESC, id LIMIT $4 OFFSET $5`,
-		f.Q, f.Role, f.Status, f.Limit, f.Offset)
+		`SELECT `+userColumns+` FROM users `+userWhere+` ORDER BY `+f.orderBy()+` LIMIT $5 OFFSET $6`,
+		f.Q, f.Role, f.Status, f.CreatedAfter, f.Limit, f.Offset)
 	if err != nil {
 		return nil, 0, MapError(err)
 	}
