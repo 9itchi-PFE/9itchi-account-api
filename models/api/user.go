@@ -69,6 +69,10 @@ type ListUsersRequest struct {
 	Q        string `form:"q"`
 	Role     string `form:"role"`
 	Status   string `form:"status"`
+	// Sort is "last_login" (most recent sign-in first) or empty (newest sign-up first).
+	Sort string `form:"sort"`
+	// CreatedAfter is an RFC 3339 instant: only the accounts created after it are listed and counted.
+	CreatedAfter string `form:"created_after"`
 }
 
 // ListUsersResponse is a page of users.

@@ -14,7 +14,7 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 ## Routes
 - Public: `GET /schools`; `POST /auth/signup|login|refresh|forgot-password|reset-password|verify-email|resend-verification`; `GET /auth/google|linkedin|microsoft`, `/auth/{google,linkedin,microsoft}/callback`.
 - User: `POST /auth/logout`; `GET|PUT|DELETE /users/me`; `PUT /users/me/language`; `GET|PUT|DELETE /users/me/photo`.
-- Admin: `GET /admin/users`, `GET|DELETE /admin/users/:id`, `PUT /admin/users/:id/suspend`, `GET|PUT /admin/users/:id/note`, `POST /admin/schools`, `PUT|DELETE /admin/schools/:code`, `GET|POST /admin/verification-exemptions`, `DELETE /admin/verification-exemptions/:domain`. User payloads carry `last_login_at` (newest `refresh_tokens.created_at`, so each sign-in or refresh; null if never).
+- Admin: `GET /admin/users`, `GET|DELETE /admin/users/:id`, `PUT /admin/users/:id/suspend`, `GET|PUT /admin/users/:id/note`, `POST /admin/schools`, `PUT|DELETE /admin/schools/:code`, `GET|POST /admin/verification-exemptions`, `DELETE /admin/verification-exemptions/:domain`. User payloads carry `last_login_at` (newest `refresh_tokens.created_at`, so each sign-in or refresh; null if never). `GET /admin/users` also takes `sort=last_login` (most recent sign-in first, never-signed-in last, then newest sign-up) and `created_after=<RFC 3339>` (only accounts created strictly after it; `total` is the count, used by the client for the new-students badge); other values are 400.
 - Internal: `GET /internal/users/:id` (notification-api; payments-api reads `email`, `email_verified` for free grants).
 
 ## Data, peers, events

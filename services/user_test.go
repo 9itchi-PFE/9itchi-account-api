@@ -9,6 +9,7 @@ import (
 
 	"9itchi-account-api/models/api"
 	"9itchi-account-api/models/db"
+	"9itchi-account-api/repositories"
 	"9itchi-account-api/services/mocks"
 
 	"github.com/stretchr/testify/assert"
@@ -103,6 +104,8 @@ func TestListUsers(t *testing.T) {
 		{"filters", api.ListUsersRequest{Page: 2, PageSize: 5, Q: " ann ", Role: "admin", Status: "active"}, 0, api.ListUsersResponse{Page: 2, PageSize: 5}, 5},
 		{"bad role", api.ListUsersRequest{Role: "root"}, http.StatusBadRequest, api.ListUsersResponse{}, 0},
 		{"bad status", api.ListUsersRequest{Status: "banned"}, http.StatusBadRequest, api.ListUsersResponse{}, 0},
+		{"bad sort", api.ListUsersRequest{Sort: "name"}, http.StatusBadRequest, api.ListUsersResponse{}, 0},
+		{"bad created_after", api.ListUsersRequest{CreatedAfter: "yesterday"}, http.StatusBadRequest, api.ListUsersResponse{}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -126,6 +129,13 @@ func TestListUsers(t *testing.T) {
 	_, _ = e.svc.ListUsers(context.Background(), adminID, api.ListUsersRequest{Q: " ann ", Role: "admin"})
 	assert.Equal(t, "ann", e.users.LastFilter.Q)
 	assert.Equal(t, "admin", e.users.LastFilter.Role)
+
+	e = newUserEnv()
+	_, apiErr := e.svc.ListUsers(context.Background(), adminID, api.ListUsersRequest{Sort: "last_login", CreatedAfter: "2026-12-01T10:00:00+01:00"})
+	require.Nil(t, apiErr)
+	assert.Equal(t, repositories.SortLastLogin, e.users.LastFilter.Sort)
+	require.NotNil(t, e.users.LastFilter.CreatedAfter)
+	assert.True(t, e.users.LastFilter.CreatedAfter.Equal(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)))
 }
 
 func TestGetUserAndInternal(t *testing.T) {
