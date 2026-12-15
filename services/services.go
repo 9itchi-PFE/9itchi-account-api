@@ -6,6 +6,7 @@ import (
 	"9itchi-account-api/pkg/linkedin"
 	"9itchi-account-api/pkg/mailgun"
 	"9itchi-account-api/pkg/microsoft"
+	"9itchi-account-api/pkg/mux"
 	"9itchi-account-api/pkg/notification"
 	"9itchi-account-api/pkg/payments"
 	"9itchi-account-api/pkg/peers"
@@ -17,13 +18,14 @@ import (
 
 // Services holds service implementations and the peer clients they call.
 type Services struct {
-	Auth    AuthService
-	User    UserService
-	Note    NoteService
-	Photo   PhotoService
-	School  SchoolService
-	Exempt  VerificationExemptionService
-	Clients *Clients
+	Auth     AuthService
+	User     UserService
+	Note     NoteService
+	Photo    PhotoService
+	School   SchoolService
+	Exempt   VerificationExemptionService
+	Tutorial TutorialService
+	Clients  *Clients
 }
 
 // Clients holds one HTTP client per peer service (singletons, 50s timeout).
@@ -44,6 +46,12 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 	var microsoftOAuth core.OAuthProvider
 	if config.MicrosoftClientID != "" && config.MicrosoftClientSecret != "" {
 		microsoftOAuth = microsoft.New(config.MicrosoftClientID, config.MicrosoftClientSecret, config.MicrosoftRedirectURL)
+	}
+	var videos core.VideoHost
+	if config.MuxTokenID != "" && config.MuxTokenSecret != "" {
+		videos = mux.New(config.MuxTokenID, config.MuxTokenSecret)
+	} else {
+		utils.Logger.Info("mux not configured: tutorial uploads are disabled")
 	}
 	var mailer core.Mailer = core.NoopMailer{}
 	if config.MailgunAPIKey != "" && config.MailgunDomain != "" {
@@ -72,10 +80,11 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 			peers.NewEraser("tracker", config.TrackerAPIURL, config.InternalAPIKey),
 			peers.NewEraser("payments", config.PaymentsAPIURL, config.InternalAPIKey),
 		),
-		Note:   NewNoteService(repos.Note, repos.User),
-		Photo:  NewPhotoService(repos.Photo),
-		School: NewSchoolService(repos.School),
-		Exempt: NewVerificationExemptionService(repos.Exemption),
+		Note:     NewNoteService(repos.Note, repos.User),
+		Photo:    NewPhotoService(repos.Photo),
+		School:   NewSchoolService(repos.School),
+		Exempt:   NewVerificationExemptionService(repos.Exemption),
+		Tutorial: NewTutorialService(repos.Tutorial, videos, config.FrontendURL),
 		Clients: &Clients{
 			Notification: notification.New(config.NotificationAPIURL, config.InternalAPIKey),
 			Payments:     payments.New(config.PaymentsAPIURL, config.InternalAPIKey),

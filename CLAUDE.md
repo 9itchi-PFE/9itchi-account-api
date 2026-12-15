@@ -13,16 +13,16 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 
 ## Routes
 - Public: `GET /schools`; `POST /auth/signup|login|refresh|forgot-password|reset-password|verify-email|resend-verification`; `GET /auth/google|linkedin|microsoft`, `/auth/{google,linkedin,microsoft}/callback`.
-- User: `POST /auth/logout`; `GET|PUT|DELETE /users/me`; `PUT /users/me/language`; `GET|PUT|DELETE /users/me/photo`.
-- Admin: `GET /admin/users`, `GET|DELETE /admin/users/:id`, `PUT /admin/users/:id/suspend`, `GET|PUT /admin/users/:id/note`, `POST /admin/schools`, `PUT|DELETE /admin/schools/:code`, `GET|POST /admin/verification-exemptions`, `DELETE /admin/verification-exemptions/:domain`. User payloads carry `last_login_at` (newest `refresh_tokens.created_at`, so each sign-in or refresh; null if never). `GET /admin/users` also takes `sort=last_login` (most recent sign-in first, never-signed-in last, then newest sign-up) and `created_after=<RFC 3339>` (only accounts created strictly after it; `total` is the count, used by the client for the new-students badge); other values are 400.
+- User: `POST /auth/logout`; `GET|PUT|DELETE /users/me`; `PUT /users/me/language`; `GET|PUT|DELETE /users/me/photo`; `GET /tutorials`, `POST /tutorials/:id/progress`, `POST /tutorials/:id/seen`.
+- Admin: `GET /admin/users`, `GET|DELETE /admin/users/:id`, `PUT /admin/users/:id/suspend`, `GET|PUT /admin/users/:id/note`, `POST /admin/schools`, `PUT|DELETE /admin/schools/:code`, `GET|POST /admin/verification-exemptions`, `DELETE /admin/verification-exemptions/:domain`, `GET|POST /admin/tutorials`, `PUT /admin/tutorials/:id`. User payloads carry `last_login_at` (newest `refresh_tokens.created_at`, so each sign-in or refresh; null if never). `GET /admin/users` also takes `sort=last_login` (most recent sign-in first, never-signed-in last, then newest sign-up) and `created_after=<RFC 3339>` (only accounts created strictly after it; `total` is the count, used by the client for the new-students badge); other values are 400.
 - Internal: `GET /internal/users/:id` (notification-api; payments-api reads `email`, `email_verified` for free grants).
 
 ## Data, peers, events
-- Tables: `users` (`photo` bytea, one square JPEG <= 1 MiB; upload cap 5 MB before resize), `refresh_tokens` (`rotated_at`, `0012`: set by a rotation, cleared by logout or suspension), `password_resets`, `email_verifications` (`0010`, same shape as resets), `user_notes`, `schools` (code PK, `name_fr|en|ar`, `position`; seeded by `0009`), `verification_exemptions` (`0011`, `domain` PK, `created_by` admin, not per-user: erasure skips it). `users.email_verified` (`0008`). Latest `0012_refresh_token_rotated_at.sql`.
+- Tables: `users` (`photo` bytea, one square JPEG <= 1 MiB; upload cap 5 MB before resize), `refresh_tokens` (`rotated_at`, `0012`: set by a rotation, cleared by logout or suspension), `password_resets`, `email_verifications` (`0010`, same shape as resets), `user_notes`, `schools` (code PK, `name_fr|en|ar`, `position`; seeded by `0009`), `verification_exemptions` (`0011`, `domain` PK, `created_by` admin, not per-user: erasure skips it). `users.email_verified` (`0008`). `tutorials`, `tutorial_progress`, `tutorial_welcomes` (`0013`, the latest; the last two cascade on account deletion).
 - Eraser (`pkg/peers/eraser.go`): `DELETE /internal/users/:id` on email, resume, job, notification, chat, tracker, payments (in that order, 15 s each), then deletes the account. One failure keeps the account; retryable.
 - Publishes `user.registered` (`{user_id}`) on the first OAuth sign-in or when a password signup verifies its email (at signup only for an exempt domain). Consumes nothing.
 - Providers: `core.OAuthProvider` Google (`pkg/google`) + LinkedIn OIDC (`pkg/linkedin`) + Microsoft Entra ID OIDC (`pkg/microsoft`, `common` authority: any tenant + personal accounts), each 503 until its ID/secret are set; `Mailer` Mailgun, else `NoopMailer`.
-- Env: `RABBITMQ_URL`, `FRONTEND_URL`, `ADMIN_EMAIL` + `ADMIN_PASSWORD` (bootstrap first admin), `{NOTIFICATION,PAYMENTS,RESUME,EMAIL,JOB,CHAT,TRACKER}_API_URL`, `GOOGLE_CLIENT_ID|SECRET|REDIRECT_URL`, `LINKEDIN_CLIENT_ID|SECRET|REDIRECT_URL`, `MICROSOFT_CLIENT_ID|SECRET|REDIRECT_URL`, `MAILGUN_API_KEY|DOMAIN|FROM_EMAIL|API_BASE|RATE_LIMIT`.
+- Env: `RABBITMQ_URL`, `FRONTEND_URL`, `ADMIN_EMAIL` + `ADMIN_PASSWORD` (bootstrap first admin), `{NOTIFICATION,PAYMENTS,RESUME,EMAIL,JOB,CHAT,TRACKER}_API_URL`, `GOOGLE_CLIENT_ID|SECRET|REDIRECT_URL`, `LINKEDIN_CLIENT_ID|SECRET|REDIRECT_URL`, `MICROSOFT_CLIENT_ID|SECRET|REDIRECT_URL`, `MAILGUN_API_KEY|DOMAIN|FROM_EMAIL|API_BASE|RATE_LIMIT`, `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET` (or `MUX_API_KEY`).
 
 ## Domain rules
 - Roles `candidate` | `admin`. Language `fr` | `en` | `ar` (default `fr`). Suspended = 403 on login and refresh.
@@ -35,6 +35,8 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 - Profile: LinkedIn/GitHub URLs reduced to canonical handles (other hosts refused); phone stored without spaces.
 - Schools: the list students pick from (`GET /schools`, public) is kept by admins; the code (`[A-Z0-9_-]{2,20}`, upper-cased) is what `users.school` stores and never changes, only the three names can be edited. Removing a school leaves users who chose it untouched. The client adds its own "Other" entry.
 - Subscription data lives only in payments-api (no `users.plan_id`).
+
+- Video tutorials: files live at Mux (`core.VideoHost`, `pkg/mux`, direct upload from the admin's browser with `FRONTEND_URL` as CORS origin, public playback). A video still preparing is asked about on each list read. 90 % watched = completed; progress uses the length Mux measured. One popup video (`welcome`), published only: every student, old or new, gets it once (`tutorial_welcomes` keyed by user and video), so marking another video pops up again.
 
 ## Gotchas
 - `pkg/notification` and `pkg/payments` clients are unused stubs.
