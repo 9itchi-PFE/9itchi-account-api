@@ -52,12 +52,18 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		userGroup.GET("/users/me/photo", handlers.GetPhoto(services.Photo))
 		userGroup.DELETE("/users/me/photo", handlers.DeletePhoto(services.Photo))
 		userGroup.DELETE("/users/me", handlers.DeleteMe(services.User))
+		userGroup.GET("/tutorials", handlers.ListTutorials(services.Tutorial))
+		userGroup.POST("/tutorials/:id/seen", handlers.MarkTutorialWelcomeSeen(services.Tutorial))
+		userGroup.POST("/tutorials/:id/progress", handlers.SaveTutorialProgress(services.Tutorial))
 	}
 
 	// admin endpoints
 	adminGroup := r.Group("/")
 	adminGroup.Use(AuthMiddleware(), RequireRole("admin"))
 	{
+		adminGroup.GET("/admin/tutorials", handlers.ListAdminTutorials(services.Tutorial))
+		adminGroup.POST("/admin/tutorials", handlers.CreateTutorial(services.Tutorial))
+		adminGroup.PUT("/admin/tutorials/:id", handlers.UpdateTutorial(services.Tutorial))
 		adminGroup.GET("/admin/users", handlers.ListUsers(services.User))
 		adminGroup.GET("/admin/users/:id", handlers.GetUser(services.User))
 		adminGroup.PUT("/admin/users/:id/suspend", handlers.SuspendUser(services.User))

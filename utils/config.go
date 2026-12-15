@@ -53,6 +53,9 @@ type AppConfig struct {
 	MailgunFromEmail string
 	MailgunAPIBase   string
 	MailgunRateLimit int
+	// Mux hosts the tutorial videos; uploads are disabled (503) while the token id or secret is empty. Never log the secret.
+	MuxTokenID     string
+	MuxTokenSecret string
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -92,6 +95,9 @@ func LoadConfig() AppConfig {
 		MailgunFromEmail:       getStringWithDefault("MAILGUN_FROM_EMAIL", ""),
 		MailgunAPIBase:         getStringWithDefault("MAILGUN_API_BASE", ""),
 		MailgunRateLimit:       getIntWithDefault("MAILGUN_RATE_LIMIT", 10),
+		MuxTokenID:             getStringWithDefault("MUX_TOKEN_ID", ""),
+		// MUX_API_KEY is the name the token secret already has in the production env file.
+		MuxTokenSecret: getStringWithDefault("MUX_TOKEN_SECRET", getStringWithDefault("MUX_API_KEY", "")),
 	}
 }
 
