@@ -79,8 +79,9 @@ go run main.go
 | chat | `CHAT_API_URL` | support conversations |
 | tracker | `TRACKER_API_URL` | email tracking |
 | payments | `PAYMENTS_API_URL` | nothing is deleted: receipts stay as accounting records; the subscription is stopped |
+| statistics | `STATISTICS_API_URL` (optional, not asked while empty) | the student's id in the attribution tables is replaced by a random one; the counts stay |
 
-Only `204` counts as erased. If a service fails or does not have the route yet, the answer is `502`, the account stays and the same request can be sent again (erasing twice is harmless everywhere). The log names the service that failed, never the user. statistics-api keeps totals only, and ai-api keeps nothing.
+Only `204` counts as erased. If a service fails or does not have the route yet, the answer is `502`, the account stays and the same request can be sent again (erasing twice is harmless everywhere). The log names the service that failed, never the user. statistics-api otherwise keeps totals only, and ai-api keeps nothing.
 
 ## Profile photo
 
