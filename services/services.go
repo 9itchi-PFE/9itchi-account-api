@@ -68,18 +68,24 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 	} else {
 		utils.Logger.Info("mailgun not configured: password reset mails are disabled")
 	}
+	// statistics-api keeps a bare id per student for attribution: asked last, and only once STATISTICS_API_URL is set
+	// (so a deployment that does not have the erase route yet still deletes accounts).
+	erasers := []core.UserEraser{
+		peers.NewEraser("email", config.EmailAPIURL, config.InternalAPIKey),
+		peers.NewEraser("resume", config.ResumeAPIURL, config.InternalAPIKey),
+		peers.NewEraser("job", config.JobAPIURL, config.InternalAPIKey),
+		peers.NewEraser("notification", config.NotificationAPIURL, config.InternalAPIKey),
+		peers.NewEraser("chat", config.ChatAPIURL, config.InternalAPIKey),
+		peers.NewEraser("tracker", config.TrackerAPIURL, config.InternalAPIKey),
+		peers.NewEraser("payments", config.PaymentsAPIURL, config.InternalAPIKey),
+	}
+	if config.StatisticsAPIURL != "" {
+		erasers = append(erasers, peers.NewEraser("statistics", config.StatisticsAPIURL, config.InternalAPIKey))
+	}
 	return &Services{
 		Auth: NewAuthService(config, repos.User, repos.Auth, repos.Store, repos.Exemption, mailer, googleOAuth, linkedinOAuth, microsoftOAuth, core.NewPublisher(config.RabbitMQURL)),
 		// Email first, so that nothing scheduled leaves while the rest goes; payments last, it only stops the renewal.
-		User: NewUserService(repos.User, repos.Auth, repos.Store, repos.Exemption,
-			peers.NewEraser("email", config.EmailAPIURL, config.InternalAPIKey),
-			peers.NewEraser("resume", config.ResumeAPIURL, config.InternalAPIKey),
-			peers.NewEraser("job", config.JobAPIURL, config.InternalAPIKey),
-			peers.NewEraser("notification", config.NotificationAPIURL, config.InternalAPIKey),
-			peers.NewEraser("chat", config.ChatAPIURL, config.InternalAPIKey),
-			peers.NewEraser("tracker", config.TrackerAPIURL, config.InternalAPIKey),
-			peers.NewEraser("payments", config.PaymentsAPIURL, config.InternalAPIKey),
-		),
+		User:     NewUserService(repos.User, repos.Auth, repos.Store, repos.Exemption, erasers...),
 		Note:     NewNoteService(repos.Note, repos.User),
 		Photo:    NewPhotoService(repos.Photo),
 		School:   NewSchoolService(repos.School),

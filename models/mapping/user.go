@@ -16,6 +16,25 @@ func UserToResponse(u *db.User) api.UserResponse {
 	return res
 }
 
+// UserToAdminResponse is UserToResponse plus the first touch, for the admin routes.
+func UserToAdminResponse(u *db.User) api.UserResponse {
+	res := UserToResponse(u)
+	res.FirstTouch = FirstTouchOf(u)
+	return res
+}
+
+// FirstTouchOf reads the saved first touch of a user; nil when there is none.
+func FirstTouchOf(u *db.User) *api.FirstTouch {
+	t := api.FirstTouch{
+		Referrer: str(u.FirstReferrer), UTMSource: str(u.FirstUTMSource), UTMMedium: str(u.FirstUTMMedium),
+		UTMCampaign: str(u.FirstUTMCampaign), Landing: str(u.FirstLanding),
+	}
+	if t == (api.FirstTouch{}) {
+		return nil
+	}
+	return &t
+}
+
 func UserToInternal(u *db.User) api.InternalUserResponse {
 	return api.InternalUserResponse{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, Status: u.Status, Language: u.Language, EmailVerified: u.EmailVerified}
 }

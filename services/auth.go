@@ -100,10 +100,16 @@ func NewAuthService(cfg utils.AppConfig, users repositories.UserRepository, repo
 	return &authService{cfg: cfg, users: users, repo: repo, tx: tx, exemptions: exemptions, mailer: mailer, google: google, linkedin: linkedin, microsoft: microsoft, events: events}
 }
 
-// registered tells the other services a student account now exists. The payload is the id only: no name, no email.
+// registered tells the other services a student account now exists. The payload is the id and, when one was saved,
+// the first touch (referrer host, campaign tags, landing path): no name, no email.
 // A failure is logged and never undoes the signup.
 func (s *authService) registered(ctx context.Context, user *db.User) {
-	if err := s.events.Publish(ctx, core.EventUserRegistered, map[string]any{"user_id": user.ID}); err != nil {
+	payload := map[string]any{"user_id": user.ID}
+	// Added only when the account has a first touch, so the event is unchanged for the others (older clients).
+	if touch := firstTouchPayload(user); touch != nil {
+		payload["first_touch"] = touch
+	}
+	if err := s.events.Publish(ctx, core.EventUserRegistered, payload); err != nil {
 		utils.Logger.Warn("publish event", zap.String("event", core.EventUserRegistered), zap.Error(err))
 	}
 }
@@ -198,10 +204,12 @@ func (s *authService) Signup(ctx context.Context, req api.SignupRequest) (*api.V
 	if v := strings.TrimSpace(req.School); v != "" {
 		school = &v
 	}
-	user, err := s.users.Create(ctx, &db.User{
+	candidate := &db.User{
 		Name: name, Email: normalizeEmail(req.Email), PasswordHash: string(hash),
 		Role: db.RoleCandidate, Status: db.StatusActive, School: school, Language: req.Language,
-	})
+	}
+	applyFirstTouch(candidate, req.FirstTouch)
+	user, err := s.users.Create(ctx, candidate)
 	if errors.Is(err, repositories.ErrConflict) {
 		return nil, apiError(http.StatusConflict, "email already registered")
 	}
@@ -532,7 +540,7 @@ func (s *authService) oauthCallback(ctx context.Context, provider core.OAuthProv
 	}
 	user, err := s.users.GetByEmail(ctx, email)
 	if errors.Is(err, repositories.ErrNotFound) {
-		user, err = s.createOAuthUser(ctx, email, profile.Name)
+		user, err = s.createOAuthUser(ctx, email, profile.Name, req.FirstTouch)
 	}
 	if err != nil {
 		utils.Logger.Error("oauth user", zap.String("provider", name), zap.Error(err))
@@ -558,7 +566,7 @@ func (s *authService) oauthCallback(ctx context.Context, provider core.OAuthProv
 }
 
 // createOAuthUser registers a password-less account: the stored hash is of random bytes nobody knows.
-func (s *authService) createOAuthUser(ctx context.Context, email, name string) (*db.User, error) {
+func (s *authService) createOAuthUser(ctx context.Context, email, name string, touch *api.FirstTouch) (*db.User, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
@@ -574,10 +582,12 @@ func (s *authService) createOAuthUser(ctx context.Context, email, name string) (
 	if runes := []rune(name); len(runes) > 100 {
 		name = string(runes[:100])
 	}
-	user, err := s.users.Create(ctx, &db.User{
+	candidate := &db.User{
 		Name: name, Email: email, PasswordHash: string(hash),
 		Role: db.RoleCandidate, Status: db.StatusActive,
-	})
+	}
+	applyFirstTouch(candidate, touch)
+	user, err := s.users.Create(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}

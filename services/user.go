@@ -204,13 +204,18 @@ func (s *userService) ListUsers(ctx context.Context, _ string, req api.ListUsers
 	}
 	items := make([]api.UserResponse, 0, len(users))
 	for i := range users {
-		items = append(items, mapping.UserToResponse(&users[i]))
+		items = append(items, mapping.UserToAdminResponse(&users[i]))
 	}
 	return &api.ListUsersResponse{Items: items, Total: total, Page: page, PageSize: size}, nil
 }
 
 func (s *userService) GetUser(ctx context.Context, _ string, id string) (*api.UserResponse, *models.ApiError) {
-	return s.GetMe(ctx, id)
+	u, apiErr := s.getByID(ctx, id)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	res := mapping.UserToAdminResponse(u)
+	return &res, nil
 }
 
 func (s *userService) SuspendUser(ctx context.Context, userID string, id string, req api.SuspendUserRequest) (*api.UserResponse, *models.ApiError) {

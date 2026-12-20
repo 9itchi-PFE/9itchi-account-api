@@ -39,4 +39,10 @@ type User struct {
 	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
 	// LastLoginAt is when the user last signed in or was kept signed in; nil if never.
 	LastLoginAt *time.Time `db:"last_login_at" json:"last_login_at"`
+	// The first touch, saved once at registration and never changed: all nil for older accounts.
+	FirstReferrer    *string `db:"first_referrer" json:"-"`
+	FirstUTMSource   *string `db:"first_utm_source" json:"-"`
+	FirstUTMMedium   *string `db:"first_utm_medium" json:"-"`
+	FirstUTMCampaign *string `db:"first_utm_campaign" json:"-"`
+	FirstLanding     *string `db:"first_landing" json:"-"`
 }
