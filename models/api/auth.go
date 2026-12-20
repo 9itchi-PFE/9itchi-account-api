@@ -9,6 +9,18 @@ type SignupRequest struct {
 	School string `json:"school" binding:"max=120"`
 	// Language is optional: the language of the interface at sign-up (fr when absent).
 	Language string `json:"language" binding:"omitempty,oneof=fr en ar"`
+	// FirstTouch is optional: how the student first reached the site. Anything invalid in it is dropped, never refused.
+	FirstTouch *FirstTouch `json:"first_touch"`
+}
+
+// FirstTouch is where a student first came from: the referrer's hostname, the campaign tags and the landing page path
+// (ids folded). No name, no email, no id. Saved once when the account is created.
+type FirstTouch struct {
+	Referrer    string `json:"referrer,omitempty"`
+	UTMSource   string `json:"utm_source,omitempty"`
+	UTMMedium   string `json:"utm_medium,omitempty"`
+	UTMCampaign string `json:"utm_campaign,omitempty"`
+	Landing     string `json:"landing,omitempty"`
 }
 
 // VerifyEmailRequest is the validated body of VerifyEmail.
@@ -82,6 +94,8 @@ type OAuthCallbackRequest struct {
 	Code        string
 	State       string
 	CookieState string
+	// FirstTouch is what the student's browser sent when the sign-in began (kept in a cookie); nil when nothing.
+	FirstTouch *FirstTouch
 }
 
 // OAuthRedirect is the browser redirect target after the callback (success or failure).

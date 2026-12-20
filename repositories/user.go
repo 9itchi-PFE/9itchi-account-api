@@ -12,7 +12,7 @@ import (
 
 // has_photo says whether there is a photo; the photo itself is never read here. last_login_at is the newest refresh
 // token: one is issued at every sign-in and at every refresh, and none is ever deleted (NULL: never signed in).
-const userColumns = `id, name, email, password_hash, role, status, school, phone, city, speciality, year, linkedin, github, (photo IS NOT NULL) AS has_photo, email_verified, language, created_at, updated_at, (SELECT max(t.created_at) FROM refresh_tokens t WHERE t.user_id = users.id) AS last_login_at`
+const userColumns = `id, name, email, password_hash, role, status, school, phone, city, speciality, year, linkedin, github, (photo IS NOT NULL) AS has_photo, email_verified, language, created_at, updated_at, (SELECT max(t.created_at) FROM refresh_tokens t WHERE t.user_id = users.id) AS last_login_at, first_referrer, first_utm_source, first_utm_medium, first_utm_campaign, first_landing`
 
 // ProfilePatch holds the optional fields of the profile; nil means unchanged, "" clears the field.
 type ProfilePatch struct {
@@ -93,9 +93,11 @@ func (r *userRepository) one(ctx context.Context, sql string, args ...any) (*db.
 }
 
 func (r *userRepository) Create(ctx context.Context, u *db.User) (*db.User, error) {
-	return r.one(ctx, `INSERT INTO users (name, email, password_hash, role, status, school, language)
-		VALUES ($1, $2, $3, $4, $5, $6, COALESCE(NULLIF($7, ''), 'fr')) RETURNING `+userColumns,
-		u.Name, u.Email, u.PasswordHash, u.Role, u.Status, u.School, u.Language)
+	// The first touch is written here and nowhere else: no update statement names these columns.
+	return r.one(ctx, `INSERT INTO users (name, email, password_hash, role, status, school, language, first_referrer, first_utm_source, first_utm_medium, first_utm_campaign, first_landing)
+		VALUES ($1, $2, $3, $4, $5, $6, COALESCE(NULLIF($7, ''), 'fr'), $8, $9, $10, $11, $12) RETURNING `+userColumns,
+		u.Name, u.Email, u.PasswordHash, u.Role, u.Status, u.School, u.Language,
+		u.FirstReferrer, u.FirstUTMSource, u.FirstUTMMedium, u.FirstUTMCampaign, u.FirstLanding)
 }
 
 func (r *userRepository) GetByID(ctx context.Context, id string) (*db.User, error) {

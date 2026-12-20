@@ -22,6 +22,8 @@ type UserResponse struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	// LastLoginAt is null when the user never signed in.
 	LastLoginAt *time.Time `json:"last_login_at"`
+	// FirstTouch is where the student first came from; only the admin routes fill it, and only when one was saved.
+	FirstTouch *FirstTouch `json:"first_touch,omitempty"`
 }
 
 // InternalUserResponse is the minimal user view served to peer services.

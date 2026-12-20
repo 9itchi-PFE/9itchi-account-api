@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 
 	"9itchi-account-api/models"
 	"9itchi-account-api/models/api"
@@ -153,7 +154,9 @@ const (
 	googleStateCookie    = "google_oauth_state"
 	linkedinStateCookie  = "linkedin_oauth_state"
 	microsoftStateCookie = "microsoft_oauth_state"
-	oauthStateMaxAge     = 10 * 60
+	// firstTouchCookie keeps the first touch (sent by the client on the sign-in link) through the provider round trip.
+	firstTouchCookie = "first_touch"
+	oauthStateMaxAge = 10 * 60
 	// The service sits behind a gateway prefix (/api/account), so a provider-specific path would never match the browser URL.
 	oauthCookiePath = "/"
 )
@@ -189,6 +192,7 @@ func MicrosoftCallback(svc services.AuthService) gin.HandlerFunc {
 }
 
 // oauthSignIn stores the state in an HttpOnly cookie scoped to the provider path and redirects to the consent page.
+// A first touch in the query (ref, utm_source, utm_medium, utm_campaign, landing) goes in a second cookie, cleaned.
 func oauthSignIn(start func(context.Context) (*api.OAuthStart, *models.ApiError), cookie, path string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		res, apiErr := start(c.Request.Context())
@@ -198,18 +202,35 @@ func oauthSignIn(start func(context.Context) (*api.OAuthStart, *models.ApiError)
 		}
 		c.SetSameSite(http.SameSiteLaxMode)
 		c.SetCookie(cookie, res.State, oauthStateMaxAge, path, "", isHTTPS(c), true)
+		if touch := services.CleanFirstTouch(&api.FirstTouch{
+			Referrer: c.Query("ref"), UTMSource: c.Query("utm_source"), UTMMedium: c.Query("utm_medium"),
+			UTMCampaign: c.Query("utm_campaign"), Landing: c.Query("landing"),
+		}); touch != nil {
+			c.SetCookie(firstTouchCookie, url.Values{
+				"ref": {touch.Referrer}, "utm_source": {touch.UTMSource}, "utm_medium": {touch.UTMMedium},
+				"utm_campaign": {touch.UTMCampaign}, "landing": {touch.Landing},
+			}.Encode(), oauthStateMaxAge, path, "", isHTTPS(c), true)
+		}
 		c.Redirect(http.StatusFound, res.URL)
 	}
 }
 
-// oauthCallback hands the query values and the state cookie to the service, clears the cookie and follows its redirect.
+// oauthCallback hands the query values and the state cookie to the service, clears the cookies and follows its redirect.
 func oauthCallback(finish func(context.Context, api.OAuthCallbackRequest) (*api.OAuthRedirect, *models.ApiError), cookie, path string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cookieState, _ := c.Cookie(cookie)
+		var touch *api.FirstTouch
+		if raw, err := c.Cookie(firstTouchCookie); err == nil {
+			if v, err := url.ParseQuery(raw); err == nil {
+				touch = &api.FirstTouch{Referrer: v.Get("ref"), UTMSource: v.Get("utm_source"), UTMMedium: v.Get("utm_medium"),
+					UTMCampaign: v.Get("utm_campaign"), Landing: v.Get("landing")}
+			}
+		}
 		res, apiErr := finish(c.Request.Context(), api.OAuthCallbackRequest{
 			Code:        c.Query("code"),
 			State:       c.Query("state"),
 			CookieState: cookieState,
+			FirstTouch:  touch,
 		})
 		if apiErr != nil {
 			models.FormatError(c, apiErr)
@@ -217,6 +238,9 @@ func oauthCallback(finish func(context.Context, api.OAuthCallbackRequest) (*api.
 		}
 		c.SetSameSite(http.SameSiteLaxMode)
 		c.SetCookie(cookie, "", -1, path, "", isHTTPS(c), true)
+		if touch != nil {
+			c.SetCookie(firstTouchCookie, "", -1, path, "", isHTTPS(c), true)
+		}
 		c.Redirect(http.StatusFound, res.URL)
 	}
 }
