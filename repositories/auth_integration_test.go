@@ -26,7 +26,7 @@ func TestRefreshTokenLifecycle(t *testing.T) {
 	assert.Equal(t, u.ID, tok.UserID)
 	_, err = repo.ConsumeRefreshToken(ctx, "h1")
 	assert.NoError(t, err, "a rotated token replays inside the grace window")
-	_, err = store.Conn(ctx).Exec(ctx, `UPDATE refresh_tokens SET rotated_at = now() - interval '1 minute' WHERE token_hash = 'h1'`)
+	_, err = store.Conn(ctx).Exec(ctx, `UPDATE refresh_tokens SET rotated_at = now() - interval '2 hours' WHERE token_hash = 'h1'`)
 	require.NoError(t, err)
 	_, err = repo.ConsumeRefreshToken(ctx, "h1")
 	assert.ErrorIs(t, err, ErrNotFound, "single use once the grace window is over")

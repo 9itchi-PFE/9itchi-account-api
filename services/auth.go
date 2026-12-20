@@ -29,7 +29,7 @@ import (
 
 const (
 	accessTTL               = 15 * time.Minute
-	refreshTTL              = 7 * 24 * time.Hour
+	refreshTTL              = 30 * 24 * time.Hour
 	resetCodeTTL            = 15 * time.Minute
 	maxResetAttempts        = 5
 	verifyCodeTTL           = 15 * time.Minute

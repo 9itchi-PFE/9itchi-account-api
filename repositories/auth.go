@@ -57,8 +57,9 @@ func (r *authRepository) CreateRefreshToken(ctx context.Context, userID, tokenHa
 	return MapError(err)
 }
 
-// RefreshGrace is how long a rotated refresh token is still accepted (a response lost on the way back).
-const RefreshGrace = 30 * time.Second
+// RefreshGrace is how long a rotated refresh token is still accepted (a response lost on the way back). It is long
+// because the browser only retries when the student comes back to the tab, minutes or hours later.
+const RefreshGrace = time.Hour
 
 const refreshColumns = `id, user_id, token_hash, expires_at, revoked_at, rotated_at, created_at`
 

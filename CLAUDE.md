@@ -1,5 +1,5 @@
 # 9itchi Account API
-Auth and identity hub: signup/login, email verification code, JWT access (15 min) + refresh (7 d, hashed, rotated), password reset (Mailgun), Google, LinkedIn and Microsoft sign-in, profile, photo, language, admin users and notes, account erasure across services. Port 8081, DB `users`.
+Auth and identity hub: signup/login, email verification code, JWT access (15 min) + refresh (30 d, hashed, rotated), password reset (Mailgun), Google, LinkedIn and Microsoft sign-in, profile, photo, language, admin users and notes, account erasure across services. Port 8081, DB `users`.
 
 ## Conventions (shared by every 9itchi Go service)
 - `handlers/` thin (validate, authorize, call service, JSON) -> `services/` all logic, returns `(T, *models.ApiError)` -> `repositories/` only Postgres, plain errors (`ErrNotFound`, `ErrConflict`). Error body `{"error": "..."}`.
@@ -26,7 +26,7 @@ Auth and identity hub: signup/login, email verification code, JWT access (15 min
 
 ## Domain rules
 - Roles `candidate` | `admin`. Language `fr` | `en` | `ar` (default `fr`). Suspended = 403 on login and refresh.
-- Refresh tokens are single use but a rotated one is accepted again for 30 s (`repositories.RefreshGrace`), so a response lost on the way back does not sign the student out; each replay issues a new pair. After the window it is 401. Logout (one token or all) and suspension end the window at once.
+- Refresh tokens are single use but a rotated one is accepted again for 1 h (`repositories.RefreshGrace`), so a response lost on the way back does not sign the student out; each replay issues a new pair. After the window it is 401. Logout (one token or all) and suspension end the window at once.
 - Unknown-email login burns a dummy bcrypt compare; forgot-password always answers generically; reset code TTL 15 min.
 - Email verification: signup returns 201 `{email, verification_required: true}` and no tokens; a 6-digit code (TTL 15 min, 5 attempts, HMAC-hashed) is emailed. `verify-email` returns the tokens. Login and refresh of an unverified candidate = 403 `email not verified` (login, password right, also resends a code). Resend and login send at most one code per minute; resend always answers generically. Admins never need it (bootstrap marks them verified).
 - Verification exemptions: admins list email domains (exact match of the part after the last `@`, lower-cased, no subdomains; stored trimmed, lower-cased, without leading `@`, must be a hostname with a dot, no `*.`) whose signups skip the code: signup returns 201 with the `verify-email` payload plus `verification_required: false` and `email`, and publishes `user.registered`. `users.email_verified` stays false, but while the domain is exempt both the JWT claim `email_verified` (student discount) and `GET /internal/users/:id` `email_verified` (payments-api free grants) say true; removing the domain turns them false (token at the next refresh). Login and refresh of an unverified user pass while the domain is exempt (checked each time); removing the domain brings back the 403 and the code at login.
