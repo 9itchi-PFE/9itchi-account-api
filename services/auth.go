@@ -539,8 +539,10 @@ func (s *authService) oauthCallback(ctx context.Context, provider core.OAuthProv
 		return failed, nil
 	}
 	user, err := s.users.GetByEmail(ctx, email)
+	isNew := false
 	if errors.Is(err, repositories.ErrNotFound) {
 		user, err = s.createOAuthUser(ctx, email, profile.Name, req.FirstTouch)
+		isNew = err == nil
 	}
 	if err != nil {
 		utils.Logger.Error("oauth user", zap.String("provider", name), zap.Error(err))
@@ -561,7 +563,12 @@ func (s *authService) oauthCallback(ctx context.Context, provider core.OAuthProv
 		utils.Logger.Error("oauth tokens", zap.String("provider", name), zap.Error(err))
 		return failed, nil
 	}
-	fragment := url.Values{"access_token": {access}, "refresh_token": {refresh}}.Encode()
+	params := url.Values{"access_token": {access}, "refresh_token": {refresh}}
+	if isNew {
+		// Only the login that created the account says so: the client counts a signup from it.
+		params.Set("is_new", "1")
+	}
+	fragment := params.Encode()
 	return &api.OAuthRedirect{URL: frontend + "/auth/callback#" + fragment}, nil
 }
 
