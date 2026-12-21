@@ -484,7 +484,7 @@ func testOAuthCallback(t *testing.T, provider string, callback func(AuthService,
 		})
 	}
 
-	assertFragmentTokens := func(t *testing.T, e *authEnv, res *api.GoogleRedirect, wantEmail string) {
+	assertFragmentTokens := func(t *testing.T, e *authEnv, res *api.GoogleRedirect, wantEmail string, wantNew bool) {
 		t.Helper()
 		u, err := url.Parse(res.URL)
 		require.NoError(t, err)
@@ -502,6 +502,11 @@ func testOAuthCallback(t *testing.T, provider string, callback func(AuthService,
 		assert.Equal(t, utils.TokenRefresh, refresh.Type)
 		assert.Contains(t, e.repo.Tokens, hashToken(frag.Get("refresh_token")))
 		assert.Equal(t, "code-1", e.exchangedCode)
+		if wantNew {
+			assert.Equal(t, "1", frag.Get("is_new"))
+		} else {
+			assert.False(t, frag.Has("is_new"), "is_new is only for the login that created the account")
+		}
 	}
 
 	t.Run("new user is created and signed in", func(t *testing.T) {
@@ -509,7 +514,7 @@ func testOAuthCallback(t *testing.T, provider string, callback func(AuthService,
 		e.profile = verified
 		res, apiErr := callback(e.svc, ctx, okReq)
 		require.Nil(t, apiErr)
-		assertFragmentTokens(t, e, res, "ann@example.com")
+		assertFragmentTokens(t, e, res, "ann@example.com", true)
 		u, err := e.users.GetByEmail(ctx, "ann@example.com")
 		require.NoError(t, err)
 		assert.Equal(t, "Ann G", u.Name)
@@ -519,13 +524,24 @@ func testOAuthCallback(t *testing.T, provider string, callback func(AuthService,
 		assert.True(t, u.EmailVerified)
 	})
 
+	t.Run("second login of a created account is not new", func(t *testing.T) {
+		e := newAuthEnv(cfg)
+		e.profile = verified
+		_, apiErr := callback(e.svc, ctx, okReq)
+		require.Nil(t, apiErr)
+		res, apiErr := callback(e.svc, ctx, okReq)
+		require.Nil(t, apiErr)
+		assertFragmentTokens(t, e, res, "ann@example.com", false)
+		assert.Len(t, e.users.Users, 1)
+	})
+
 	t.Run("existing user is signed in without changes", func(t *testing.T) {
 		e := newAuthEnv(cfg)
 		e.profile = verified
 		existing := e.addUser(t, "ann@example.com", db.StatusActive)
 		res, apiErr := callback(e.svc, ctx, okReq)
 		require.Nil(t, apiErr)
-		assertFragmentTokens(t, e, res, "ann@example.com")
+		assertFragmentTokens(t, e, res, "ann@example.com", false)
 		assert.Len(t, e.users.Users, 1)
 		assert.Equal(t, "Ann", e.users.Users[existing.ID].Name)
 		assert.True(t, e.users.Users[existing.ID].EmailVerified, "a password account becomes verified")
