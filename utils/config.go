@@ -30,6 +30,8 @@ type AppConfig struct {
 	TrackerAPIURL string
 	// StatisticsAPIURL (env STATISTICS_API_URL, empty = not asked) detaches the student's id from the attribution numbers.
 	StatisticsAPIURL string
+	// TrackingIDKey (env TRACKING_ID_KEY) keys the pseudonymous tracking id of each student; empty = derived from SecretKey.
+	TrackingIDKey string
 	// RabbitMQURL is the event broker. Empty: events are only logged.
 	RabbitMQURL string
 	// AdminEmail/AdminPassword optionally bootstrap the first admin at startup (env ADMIN_EMAIL, ADMIN_PASSWORD). Never log them.
@@ -80,6 +82,7 @@ func LoadConfig() AppConfig {
 		ChatAPIURL:             getStringWithDefault("CHAT_API_URL", "http://9itchi-chat-api:8088"),
 		TrackerAPIURL:          getStringWithDefault("TRACKER_API_URL", "http://9itchi-tracker-api:8086"),
 		StatisticsAPIURL:       getStringWithDefault("STATISTICS_API_URL", ""),
+		TrackingIDKey:          getStringWithDefault("TRACKING_ID_KEY", ""),
 		RabbitMQURL:            getStringWithDefault("RABBITMQ_URL", ""),
 		AdminEmail:             getStringWithDefault("ADMIN_EMAIL", ""),
 		AdminPassword:          getStringWithDefault("ADMIN_PASSWORD", ""),

@@ -1,0 +1,61 @@
+package handlers
+
+import (
+	"net/http"
+
+	"9itchi-account-api/models"
+	"9itchi-account-api/models/api"
+	"9itchi-account-api/services"
+
+	"github.com/gin-gonic/gin"
+)
+
+// RecordActivity: POST /users/me/activity (user) one batch of clicks on a folded page; 204.
+func RecordActivity(svc services.ActivityService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req api.RecordActivityRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			models.FormatError(c, &models.ApiError{Code: http.StatusBadRequest, Error: err})
+			return
+		}
+		if apiErr := svc.Record(c.Request.Context(), c.GetString("user_id"), c.GetString("role"), req); apiErr != nil {
+			models.FormatError(c, apiErr)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// GetUserActivity: GET /admin/users/:id/activity?days=30 (admin) the active days of a student.
+func GetUserActivity(svc services.ActivityService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req api.ActivityOverviewRequest
+		if err := c.ShouldBindQuery(&req); err != nil {
+			models.FormatError(c, &models.ApiError{Code: http.StatusBadRequest, Error: err})
+			return
+		}
+		result, apiErr := svc.UserActivity(c.Request.Context(), c.Param("id"), req.Days)
+		if apiErr != nil {
+			models.FormatError(c, apiErr)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	}
+}
+
+// GetActivityOverview: GET /admin/activity/overview (admin) every student with their activity, latest first.
+func GetActivityOverview(svc services.ActivityService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req api.ActivityOverviewRequest
+		if err := c.ShouldBindQuery(&req); err != nil {
+			models.FormatError(c, &models.ApiError{Code: http.StatusBadRequest, Error: err})
+			return
+		}
+		result, apiErr := svc.Overview(c.Request.Context(), req)
+		if apiErr != nil {
+			models.FormatError(c, apiErr)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	}
+}

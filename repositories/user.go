@@ -11,8 +11,9 @@ import (
 )
 
 // has_photo says whether there is a photo; the photo itself is never read here. last_login_at is the newest refresh
-// token: one is issued at every sign-in and at every refresh, and none is ever deleted (NULL: never signed in).
-const userColumns = `id, name, email, password_hash, role, status, school, phone, city, speciality, year, linkedin, github, (photo IS NOT NULL) AS has_photo, email_verified, language, created_at, updated_at, (SELECT max(t.created_at) FROM refresh_tokens t WHERE t.user_id = users.id) AS last_login_at, first_referrer, first_utm_source, first_utm_medium, first_utm_campaign, first_landing`
+// token: one is issued at every sign-in and at every refresh (so also at a silent renewal), and none is ever deleted
+// (NULL: never signed in). last_active_at is a real interaction, written by ActivityRepository.Record only.
+const userColumns = `id, name, email, password_hash, role, status, school, phone, city, speciality, year, linkedin, github, (photo IS NOT NULL) AS has_photo, email_verified, language, created_at, updated_at, (SELECT max(t.created_at) FROM refresh_tokens t WHERE t.user_id = users.id) AS last_login_at, last_active_at, first_referrer, first_utm_source, first_utm_medium, first_utm_campaign, first_landing`
 
 // ProfilePatch holds the optional fields of the profile; nil means unchanged, "" clears the field.
 type ProfilePatch struct {

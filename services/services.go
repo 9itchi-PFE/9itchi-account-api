@@ -25,6 +25,7 @@ type Services struct {
 	School   SchoolService
 	Exempt   VerificationExemptionService
 	Tutorial TutorialService
+	Activity ActivityService
 	Clients  *Clients
 }
 
@@ -82,10 +83,12 @@ func InitServices(config utils.AppConfig, repos *repositories.Repositories) *Ser
 	if config.StatisticsAPIURL != "" {
 		erasers = append(erasers, peers.NewEraser("statistics", config.StatisticsAPIURL, config.InternalAPIKey))
 	}
+	trackingKey := TrackingKey(config.TrackingIDKey, config.SecretKey)
 	return &Services{
 		Auth: NewAuthService(config, repos.User, repos.Auth, repos.Store, repos.Exemption, mailer, googleOAuth, linkedinOAuth, microsoftOAuth, core.NewPublisher(config.RabbitMQURL)),
 		// Email first, so that nothing scheduled leaves while the rest goes; payments last, it only stops the renewal.
-		User:     NewUserService(repos.User, repos.Auth, repos.Store, repos.Exemption, erasers...),
+		User:     NewUserService(repos.User, repos.Auth, repos.Store, repos.Exemption, trackingKey, erasers...),
+		Activity: NewActivityService(repos.Activity, repos.User, trackingKey),
 		Note:     NewNoteService(repos.Note, repos.User),
 		Photo:    NewPhotoService(repos.Photo),
 		School:   NewSchoolService(repos.School),

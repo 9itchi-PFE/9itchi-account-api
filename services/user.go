@@ -51,12 +51,28 @@ type userService struct {
 	tx     repositories.Transactor
 	// exemptions are the domains that skip the verification code: they count as verified for payments-api.
 	exemptions repositories.VerificationExemptionRepository
+	// trackingKey keys the pseudonymous tracking id given to the client and to the admin.
+	trackingKey []byte
 	// erasers are the other services that keep data about a user, in the order they are asked to erase it.
 	erasers []core.UserEraser
 }
 
-func NewUserService(repo repositories.UserRepository, tokens repositories.AuthRepository, tx repositories.Transactor, exemptions repositories.VerificationExemptionRepository, erasers ...core.UserEraser) UserService {
-	return &userService{repo: repo, tokens: tokens, tx: tx, exemptions: exemptions, erasers: erasers}
+func NewUserService(repo repositories.UserRepository, tokens repositories.AuthRepository, tx repositories.Transactor, exemptions repositories.VerificationExemptionRepository, trackingKey []byte, erasers ...core.UserEraser) UserService {
+	return &userService{repo: repo, tokens: tokens, tx: tx, exemptions: exemptions, trackingKey: trackingKey, erasers: erasers}
+}
+
+// response is the public view of a user, with the tracking id that analytics knows the student by.
+func (s *userService) response(u *db.User) api.UserResponse {
+	res := mapping.UserToResponse(u)
+	res.TrackingID = TrackingID(s.trackingKey, u.ID)
+	return res
+}
+
+// adminResponse is response plus the first touch, for the admin routes.
+func (s *userService) adminResponse(u *db.User) api.UserResponse {
+	res := mapping.UserToAdminResponse(u)
+	res.TrackingID = TrackingID(s.trackingKey, u.ID)
+	return res
 }
 
 func notFound() *models.ApiError { return apiError(http.StatusNotFound, "user not found") }
@@ -81,7 +97,7 @@ func (s *userService) GetMe(ctx context.Context, userID string) (*api.UserRespon
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	res := mapping.UserToResponse(u)
+	res := s.response(u)
 	return &res, nil
 }
 
@@ -99,7 +115,7 @@ func (s *userService) SetLanguage(ctx context.Context, userID string, req api.Se
 	if err != nil {
 		return nil, internalError("user language", err)
 	}
-	res := mapping.UserToResponse(u)
+	res := s.response(u)
 	return &res, nil
 }
 
@@ -125,7 +141,7 @@ func (s *userService) UpdateMe(ctx context.Context, userID string, req api.Updat
 	if err != nil {
 		return nil, internalError("user update", err)
 	}
-	res := mapping.UserToResponse(u)
+	res := s.response(u)
 	return &res, nil
 }
 
@@ -204,7 +220,7 @@ func (s *userService) ListUsers(ctx context.Context, _ string, req api.ListUsers
 	}
 	items := make([]api.UserResponse, 0, len(users))
 	for i := range users {
-		items = append(items, mapping.UserToAdminResponse(&users[i]))
+		items = append(items, s.adminResponse(&users[i]))
 	}
 	return &api.ListUsersResponse{Items: items, Total: total, Page: page, PageSize: size}, nil
 }
@@ -214,7 +230,7 @@ func (s *userService) GetUser(ctx context.Context, _ string, id string) (*api.Us
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	res := mapping.UserToAdminResponse(u)
+	res := s.adminResponse(u)
 	return &res, nil
 }
 
@@ -251,7 +267,7 @@ func (s *userService) SuspendUser(ctx context.Context, userID string, id string,
 	if err != nil {
 		return nil, internalError("user suspend", err)
 	}
-	res := mapping.UserToResponse(updated)
+	res := s.response(updated)
 	return &res, nil
 }
 
