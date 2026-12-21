@@ -22,6 +22,12 @@ type UserResponse struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	// LastLoginAt is null when the user never signed in.
 	LastLoginAt *time.Time `json:"last_login_at"`
+	// LastActiveAt is the last real interaction (null when none was ever reported), unlike LastLoginAt, which also
+	// moves at every silent token renewal.
+	LastActiveAt *time.Time `json:"last_active_at"`
+	// TrackingID is the pseudonymous id the client gives analytics (16 hex characters): the same student is found
+	// again in Umami with it. Not the user id, and not derivable without the server key.
+	TrackingID string `json:"tracking_id,omitempty"`
 	// FirstTouch is where the student first came from; only the admin routes fill it, and only when one was saved.
 	FirstTouch *FirstTouch `json:"first_touch,omitempty"`
 }

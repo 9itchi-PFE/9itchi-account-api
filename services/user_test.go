@@ -30,7 +30,7 @@ type userEnv struct {
 
 func newUserEnv() *userEnv {
 	e := &userEnv{users: mocks.NewUserRepo(), tokens: mocks.NewAuthRepo(), exempt: mocks.NewExemptionRepo()}
-	e.svc = NewUserService(e.users, e.tokens, mocks.Transactor{}, e.exempt)
+	e.svc = NewUserService(e.users, e.tokens, mocks.Transactor{}, e.exempt, testTrackingKey)
 	e.users.Add(&db.User{ID: userID, Name: "Ann", Email: "ann@example.com", PasswordHash: "x", Role: db.RoleCandidate, Status: db.StatusActive})
 	e.users.Add(&db.User{ID: adminID, Name: "Root", Email: "root@example.com", PasswordHash: "x", Role: db.RoleAdmin, Status: db.StatusActive})
 	return e
@@ -43,6 +43,8 @@ func TestGetMe(t *testing.T) {
 	res, apiErr := e.svc.GetMe(context.Background(), userID)
 	require.Nil(t, apiErr)
 	assert.Equal(t, "ann@example.com", res.Email)
+	assert.Equal(t, "fadbbf4ab8476c20", res.TrackingID, "HMAC-SHA256(key, user id), first 16 hex chars")
+	assert.Nil(t, res.LastActiveAt)
 
 	_, apiErr = e.svc.GetMe(context.Background(), "33333333-3333-4333-8333-333333333333")
 	require.NotNil(t, apiErr)
@@ -259,7 +261,7 @@ func TestDeleteErasesEverywhereFirst(t *testing.T) {
 	}
 	add()
 	email, resume := fakeEraser{name: "email", log: &calls}, fakeEraser{name: "resume", log: &calls}
-	svc := NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), email, resume)
+	svc := NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), testTrackingKey, email, resume)
 
 	_, apiErr := svc.DeleteMe(context.Background(), userID)
 	require.Nil(t, apiErr)
@@ -279,7 +281,7 @@ func TestDeleteErasesEverywhereFirst(t *testing.T) {
 	add()
 	failing := fakeEraser{name: "resume", log: &calls, err: assert.AnError}
 	last := fakeEraser{name: "payments", log: &calls}
-	svc = NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), email, failing, last)
+	svc = NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), testTrackingKey, email, failing, last)
 	_, apiErr = svc.DeleteMe(context.Background(), userID)
 	require.NotNil(t, apiErr)
 	assert.Equal(t, http.StatusBadGateway, apiErr.Code)
@@ -290,7 +292,7 @@ func TestDeleteErasesEverywhereFirst(t *testing.T) {
 
 	// Sent again once the service is back: everything is asked again, and the account goes.
 	calls = nil
-	svc = NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), email, resume, last)
+	svc = NewUserService(users, tokens, mocks.Transactor{}, mocks.NewExemptionRepo(), testTrackingKey, email, resume, last)
 	_, apiErr = svc.DeleteMe(context.Background(), userID)
 	require.Nil(t, apiErr)
 	assert.Len(t, calls, 3)

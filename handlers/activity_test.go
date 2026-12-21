@@ -1,0 +1,90 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"9itchi-account-api/models"
+	"9itchi-account-api/models/api"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+)
+
+type fakeActivity struct {
+	userID, role, id string
+	days             int
+	req              api.RecordActivityRequest
+	overview         api.ActivityOverviewRequest
+	err              *models.ApiError
+}
+
+func (f *fakeActivity) Record(_ context.Context, userID, role string, req api.RecordActivityRequest) *models.ApiError {
+	f.userID, f.role, f.req = userID, role, req
+	return f.err
+}
+
+func (f *fakeActivity) UserActivity(_ context.Context, id string, days int) (*api.UserActivityResponse, *models.ApiError) {
+	f.id, f.days = id, days
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &api.UserActivityResponse{UserID: id, Days: 30, Items: []api.ActivityDayResponse{}}, nil
+}
+
+func (f *fakeActivity) Overview(_ context.Context, req api.ActivityOverviewRequest) (*api.ActivityOverviewResponse, *models.ApiError) {
+	f.overview = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &api.ActivityOverviewResponse{Items: []api.ActivityOverviewItem{}, Total: 0, Page: 1, Limit: 50, Days: 30}, nil
+}
+
+func activityCall(h gin.HandlerFunc, method, path, body string) *httptest.ResponseRecorder {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Handle(method, "/users/me/activity", func(c *gin.Context) { c.Set("user_id", "u-1"); c.Set("role", "candidate") }, h)
+	r.Handle(method, "/admin/users/:id/activity", h)
+	r.Handle(method, "/admin/activity/overview", h)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestRecordActivityHandler(t *testing.T) {
+	svc := &fakeActivity{}
+	w := activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", `{"page":"/cv","interactions":4}`)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+	assert.Empty(t, w.Body.String())
+	assert.Equal(t, "u-1", svc.userID, "the student comes from the token")
+	assert.Equal(t, "candidate", svc.role)
+	assert.Equal(t, api.RecordActivityRequest{Page: "/cv", Interactions: 4}, svc.req)
+
+	assert.Equal(t, http.StatusBadRequest, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", `not json`).Code)
+
+	svc.err = &models.ApiError{Code: http.StatusBadRequest, Error: errors.New("interactions must be between 1 and 200")}
+	assert.Equal(t, http.StatusBadRequest, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", `{"page":"/cv","interactions":0}`).Code)
+}
+
+func TestAdminActivityHandlers(t *testing.T) {
+	svc := &fakeActivity{}
+	w := activityCall(GetUserActivity(svc), http.MethodGet, "/admin/users/abc/activity?days=14", "")
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"items":[]`)
+	assert.Equal(t, "abc", svc.id)
+	assert.Equal(t, 14, svc.days)
+	assert.Equal(t, http.StatusBadRequest, activityCall(GetUserActivity(svc), http.MethodGet, "/admin/users/abc/activity?days=x", "").Code)
+
+	w = activityCall(GetActivityOverview(svc), http.MethodGet, "/admin/activity/overview?days=7&page=2&limit=25", "")
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, api.ActivityOverviewRequest{Days: 7, Page: 2, Limit: 25}, svc.overview)
+
+	svc.err = &models.ApiError{Code: http.StatusNotFound, Error: errors.New("user not found")}
+	assert.Equal(t, http.StatusNotFound, activityCall(GetUserActivity(svc), http.MethodGet, "/admin/users/abc/activity", "").Code)
+}

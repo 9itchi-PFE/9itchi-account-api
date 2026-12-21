@@ -16,6 +16,7 @@ type Repositories struct {
 	School    SchoolRepository
 	Exemption VerificationExemptionRepository
 	Tutorial  TutorialRepository
+	Activity  ActivityRepository
 }
 
 // InitRepositories connects to PostgreSQL, applies migrations and builds the repositories.
@@ -36,6 +37,7 @@ func InitRepositories(ctx context.Context, config utils.AppConfig) (*Repositorie
 		School:    NewSchoolRepository(store),
 		Exemption: NewVerificationExemptionRepository(store),
 		Tutorial:  NewTutorialRepository(store),
+		Activity:  NewActivityRepository(store),
 	}, nil
 }
 
