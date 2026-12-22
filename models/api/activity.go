@@ -8,6 +8,44 @@ type RecordActivityRequest struct {
 	Page string `json:"page"`
 	// Interactions is how many clicks the batch holds, 1 to 200.
 	Interactions int `json:"interactions"`
+	// Events is the optional exact sequence behind the batch, at most 100; invalid ones are dropped, not rejected.
+	Events []ActivityEventRequest `json:"events,omitempty"`
+}
+
+// ActivityEventRequest is one page view or click of a batch.
+type ActivityEventRequest struct {
+	// At is when it happened, unix milliseconds.
+	At int64 `json:"at"`
+	// Page follows the same rule as RecordActivityRequest.Page.
+	Page string `json:"page"`
+	// Kind is one of page, click, tab, menu, toggle, summary, button, link, other.
+	Kind string `json:"kind"`
+	// Label is privacy-filtered by the client: at most 40 characters, no control characters.
+	Label string `json:"label,omitempty"`
+}
+
+// ActivityEventsRequest holds the query parameters of GET /admin/users/:id/activity/events.
+type ActivityEventsRequest struct {
+	Day   string `form:"day"`
+	Limit int    `form:"limit"`
+}
+
+// ActivityEventResponse is one event of a student.
+type ActivityEventResponse struct {
+	At    time.Time `json:"at"`
+	Page  string    `json:"page"`
+	Kind  string    `json:"kind"`
+	Label string    `json:"label"`
+}
+
+// UserActivityEventsResponse is GET /admin/users/:id/activity/events, oldest event first.
+type UserActivityEventsResponse struct {
+	UserID string `json:"user_id"`
+	// Day is the Tunis calendar day, YYYY-MM-DD.
+	Day   string                  `json:"day"`
+	Items []ActivityEventResponse `json:"items"`
+	// Total counts every event of the day, not only the returned ones.
+	Total int `json:"total"`
 }
 
 // ActivityDayResponse is one active day of a student; days without activity are not listed.

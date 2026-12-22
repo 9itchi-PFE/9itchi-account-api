@@ -11,6 +11,24 @@ type ActivityDay struct {
 	LastAt       time.Time `db:"last_at"`
 }
 
+// ActivityEvent is one page view or click of a student (table user_activity_events).
+type ActivityEvent struct {
+	At    time.Time `db:"at"`
+	Page  string    `db:"page"`
+	Kind  string    `db:"kind"`
+	Label string    `db:"label"`
+}
+
+// ActivityEvents is one Tunis day of events of a student.
+type ActivityEvents struct {
+	// Day is the Tunis calendar day, YYYY-MM-DD.
+	Day string
+	// Items is at most the requested limit, oldest first.
+	Items []ActivityEvent
+	// Total counts every event of the day, not only the returned ones.
+	Total int
+}
+
 // ActivityOverview is one student of the admin activity overview.
 type ActivityOverview struct {
 	ID            string     `db:"id"`

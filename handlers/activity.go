@@ -43,6 +43,23 @@ func GetUserActivity(svc services.ActivityService) gin.HandlerFunc {
 	}
 }
 
+// GetUserActivityEvents: GET /admin/users/:id/activity/events?day=YYYY-MM-DD&limit=500 (admin) the exact events of a Tunis day.
+func GetUserActivityEvents(svc services.ActivityService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req api.ActivityEventsRequest
+		if err := c.ShouldBindQuery(&req); err != nil {
+			models.FormatError(c, &models.ApiError{Code: http.StatusBadRequest, Error: err})
+			return
+		}
+		result, apiErr := svc.UserEvents(c.Request.Context(), c.Param("id"), req)
+		if apiErr != nil {
+			models.FormatError(c, apiErr)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	}
+}
+
 // GetActivityOverview: GET /admin/activity/overview (admin) every student with their activity, latest first.
 func GetActivityOverview(svc services.ActivityService) gin.HandlerFunc {
 	return func(c *gin.Context) {

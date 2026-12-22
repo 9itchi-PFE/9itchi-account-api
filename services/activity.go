@@ -5,6 +5,9 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"9itchi-account-api/models"
 	"9itchi-account-api/models/api"
@@ -15,8 +18,14 @@ import (
 const (
 	maxActivityPage         = 120
 	maxActivityInteractions = 200
+	maxActivityEvents       = 100
+	maxActivityLabel        = 40
+	activityEventMaxAge     = 24 * time.Hour
+	activityEventMaxAhead   = 10 * time.Minute
 	defaultActivityDays     = 30
 	maxActivityDays         = 365
+	defaultEventsLimit      = 500
+	maxEventsLimit          = 1000
 	defaultOverviewLimit    = 50
 	maxOverviewLimit        = 200
 )
@@ -24,13 +33,21 @@ const (
 // activityPageRe is what a folded path looks like: letters, digits and / _ : . - only.
 var activityPageRe = regexp.MustCompile(`^[A-Za-z0-9/_:.-]+$`)
 
+// activityKinds are the accepted kinds of an event.
+var activityKinds = map[string]bool{
+	"page": true, "click": true, "tab": true, "menu": true, "toggle": true, "summary": true, "button": true, "link": true, "other": true,
+}
+
 // ActivityService records what students do and lets admins read it. last_active_at is a real interaction; the
 // sign-in date (users.last_login_at) also moves at a silent token renewal.
 type ActivityService interface {
-	// POST /users/me/activity: one batch of clicks on a page. Admins are validated, then ignored.
+	// POST /users/me/activity: one batch of clicks on a page, with the optional events behind it (at most 100;
+	// invalid events are dropped, never fail the batch). Admins are validated, then ignored.
 	Record(ctx context.Context, userID, role string, req api.RecordActivityRequest) *models.ApiError
 	// GET /admin/users/:id/activity?days=30: the active days of a student, oldest first
 	UserActivity(ctx context.Context, id string, days int) (*api.UserActivityResponse, *models.ApiError)
+	// GET /admin/users/:id/activity/events?day=YYYY-MM-DD&limit=500: the events of a student on a Tunis day, oldest first
+	UserEvents(ctx context.Context, id string, req api.ActivityEventsRequest) (*api.UserActivityEventsResponse, *models.ApiError)
 	// GET /admin/activity/overview?days=30&page=&limit=: every student, the most recently active first
 	Overview(ctx context.Context, req api.ActivityOverviewRequest) (*api.ActivityOverviewResponse, *models.ApiError)
 }
@@ -40,26 +57,55 @@ type activityService struct {
 	users repositories.UserRepository
 	// trackingKey keys the pseudonymous tracking id of each student.
 	trackingKey []byte
+	now         func() time.Time
 }
 
 func NewActivityService(repo repositories.ActivityRepository, users repositories.UserRepository, trackingKey []byte) ActivityService {
-	return &activityService{repo: repo, users: users, trackingKey: trackingKey}
+	return &activityService{repo: repo, users: users, trackingKey: trackingKey, now: time.Now}
+}
+
+func validActivityPage(page string) bool {
+	return page != "" && len(page) <= maxActivityPage && activityPageRe.MatchString(page)
+}
+
+// activityEvent validates one event; ok is false when it must be dropped. The label comes from the client, which
+// only sends fixed or UI strings; it is trimmed and re-checked here.
+func (s *activityService) activityEvent(e api.ActivityEventRequest) (db.ActivityEvent, bool) {
+	at := time.UnixMilli(e.At).UTC()
+	now := s.now()
+	label := strings.TrimSpace(e.Label)
+	if at.Before(now.Add(-activityEventMaxAge)) || at.After(now.Add(activityEventMaxAhead)) ||
+		!validActivityPage(e.Page) || !activityKinds[e.Kind] ||
+		!utf8.ValidString(label) || utf8.RuneCountInString(label) > maxActivityLabel ||
+		strings.ContainsFunc(label, unicode.IsControl) {
+		return db.ActivityEvent{}, false
+	}
+	return db.ActivityEvent{At: at, Page: e.Page, Kind: e.Kind, Label: label}, true
 }
 
 func (s *activityService) Record(ctx context.Context, userID, role string, req api.RecordActivityRequest) *models.ApiError {
 	if !isUUID(userID) {
 		return badRequest("invalid user id")
 	}
-	if req.Page == "" || len(req.Page) > maxActivityPage || !activityPageRe.MatchString(req.Page) {
+	if !validActivityPage(req.Page) {
 		return badRequest("page must be 1 to 120 characters of letters, digits and / _ : . -")
 	}
 	if req.Interactions < 1 || req.Interactions > maxActivityInteractions {
 		return badRequest("interactions must be between 1 and 200")
 	}
+	if len(req.Events) > maxActivityEvents {
+		return badRequest("events must hold at most 100 items")
+	}
 	if role == db.RoleAdmin {
 		return nil
 	}
-	err := s.repo.Record(ctx, strings.ToLower(userID), req.Page, req.Interactions)
+	events := make([]db.ActivityEvent, 0, len(req.Events))
+	for _, e := range req.Events {
+		if ev, ok := s.activityEvent(e); ok {
+			events = append(events, ev)
+		}
+	}
+	err := s.repo.Record(ctx, strings.ToLower(userID), req.Page, req.Interactions, events)
 	if errors.Is(err, repositories.ErrNotFound) {
 		return notFound()
 	}
@@ -105,6 +151,39 @@ func (s *activityService) UserActivity(ctx context.Context, id string, days int)
 		})
 	}
 	return &api.UserActivityResponse{UserID: id, Days: days, Items: items}, nil
+}
+
+func (s *activityService) UserEvents(ctx context.Context, id string, req api.ActivityEventsRequest) (*api.UserActivityEventsResponse, *models.ApiError) {
+	if !isUUID(id) {
+		return nil, badRequest("invalid user id")
+	}
+	if req.Day != "" {
+		if d, err := time.Parse("2006-01-02", req.Day); err != nil || d.Format("2006-01-02") != req.Day {
+			return nil, badRequest("day must be YYYY-MM-DD")
+		}
+	}
+	limit := req.Limit
+	switch {
+	case limit == 0:
+		limit = defaultEventsLimit
+	case limit < 0 || limit > maxEventsLimit:
+		return nil, badRequest("limit must be between 1 and 1000")
+	}
+	id = strings.ToLower(id)
+	if _, err := s.users.GetByID(ctx, id); errors.Is(err, repositories.ErrNotFound) {
+		return nil, notFound()
+	} else if err != nil {
+		return nil, internalError("activity user", err)
+	}
+	res, err := s.repo.Events(ctx, id, req.Day, limit)
+	if err != nil {
+		return nil, internalError("activity events", err)
+	}
+	items := make([]api.ActivityEventResponse, 0, len(res.Items))
+	for _, e := range res.Items {
+		items = append(items, api.ActivityEventResponse{At: e.At.UTC(), Page: e.Page, Kind: e.Kind, Label: e.Label})
+	}
+	return &api.UserActivityEventsResponse{UserID: id, Day: res.Day, Items: items, Total: res.Total}, nil
 }
 
 func (s *activityService) Overview(ctx context.Context, req api.ActivityOverviewRequest) (*api.ActivityOverviewResponse, *models.ApiError) {

@@ -71,6 +71,7 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		adminGroup.DELETE("/admin/users/:id", handlers.DeleteUser(services.User))
 		adminGroup.GET("/admin/users/:id/note", handlers.GetUserNote(services.Note))
 		adminGroup.GET("/admin/users/:id/activity", handlers.GetUserActivity(services.Activity))
+		adminGroup.GET("/admin/users/:id/activity/events", handlers.GetUserActivityEvents(services.Activity))
 		adminGroup.GET("/admin/activity/overview", handlers.GetActivityOverview(services.Activity))
 		adminGroup.PUT("/admin/users/:id/note", handlers.SetUserNote(services.Note))
 		adminGroup.POST("/admin/schools", handlers.CreateSchool(services.School))

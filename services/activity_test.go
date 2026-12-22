@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"9itchi-account-api/models"
 	"9itchi-account-api/models/api"
 	"9itchi-account-api/models/db"
 	"9itchi-account-api/repositories"
@@ -22,6 +23,7 @@ var testTrackingKey = []byte("tracking-test-key")
 type recordedActivity struct {
 	userID, page string
 	interactions int
+	events       []db.ActivityEvent
 }
 
 // fakeActivity keeps what the service asks of the repository.
@@ -29,6 +31,9 @@ type fakeActivity struct {
 	recorded []recordedActivity
 	days     []db.ActivityDay
 	overview []db.ActivityOverview
+	events   db.ActivityEvents
+	gotDay   string
+	gotMax   int
 	total    int
 	gotDays  int
 	gotLimit int
@@ -36,12 +41,17 @@ type fakeActivity struct {
 	err      error
 }
 
-func (f *fakeActivity) Record(_ context.Context, userID, page string, n int) error {
+func (f *fakeActivity) Record(_ context.Context, userID, page string, n int, events []db.ActivityEvent) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.recorded = append(f.recorded, recordedActivity{userID, page, n})
+	f.recorded = append(f.recorded, recordedActivity{userID, page, n, events})
 	return nil
+}
+
+func (f *fakeActivity) Events(_ context.Context, _, day string, limit int) (*db.ActivityEvents, error) {
+	f.gotDay, f.gotMax = day, limit
+	return &f.events, f.err
 }
 
 func (f *fakeActivity) Days(_ context.Context, _ string, days int) ([]db.ActivityDay, error) {
@@ -66,7 +76,7 @@ func TestRecordActivity(t *testing.T) {
 	ctx := context.Background()
 
 	require.Nil(t, svc.Record(ctx, userID, db.RoleCandidate, api.RecordActivityRequest{Page: "/dashboard/applications/:id", Interactions: 3}))
-	assert.Equal(t, []recordedActivity{{userID, "/dashboard/applications/:id", 3}}, repo.recorded)
+	assert.Equal(t, []recordedActivity{{userID, "/dashboard/applications/:id", 3, []db.ActivityEvent{}}}, repo.recorded, "old clients: no events")
 
 	// Admins are accepted and ignored.
 	require.Nil(t, svc.Record(ctx, adminID, db.RoleAdmin, api.RecordActivityRequest{Page: "/admin", Interactions: 1}))
@@ -99,6 +109,119 @@ func TestRecordActivity(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, svc.Record(ctx, userID, db.RoleCandidate, api.RecordActivityRequest{Page: "/x", Interactions: 1}).Code)
 	repo.err = errors.New("boom")
 	assert.Equal(t, http.StatusInternalServerError, svc.Record(ctx, userID, db.RoleCandidate, api.RecordActivityRequest{Page: "/x", Interactions: 1}).Code)
+}
+
+func TestRecordActivityEvents(t *testing.T) {
+	svc, repo := newActivityService()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	svc.(*activityService).now = func() time.Time { return now }
+	ctx := context.Background()
+	ms := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
+	ev := func(at int64, page, kind, label string) api.ActivityEventRequest {
+		return api.ActivityEventRequest{At: at, Page: page, Kind: kind, Label: label}
+	}
+	record := func(role string, events ...api.ActivityEventRequest) *models.ApiError {
+		return svc.Record(ctx, userID, role, api.RecordActivityRequest{Page: "/cv", Interactions: 2, Events: events})
+	}
+
+	valid := []api.ActivityEventRequest{
+		ev(ms(-time.Minute), "/cv", "page", ""),
+		ev(ms(-time.Hour), "/dashboard/jobs", "click", "  Postuler  "),
+		ev(ms(-24*time.Hour), "/a", "other", strings.Repeat("é", 40)),
+		ev(ms(10*time.Minute), "a.B-c_d:e/f", "link", "Menu العربية"),
+	}
+	dropped := []api.ActivityEventRequest{
+		ev(ms(-24*time.Hour-time.Second), "/cv", "click", "too old"),
+		ev(ms(10*time.Minute+time.Second), "/cv", "click", "too far ahead"),
+		ev(0, "/cv", "click", "epoch"),
+		ev(ms(0), "", "click", ""),
+		ev(ms(0), "/what?q=1", "click", ""),
+		ev(ms(0), "/"+strings.Repeat("a", 120), "click", ""),
+		ev(ms(0), "/cv", "", ""),
+		ev(ms(0), "/cv", "Click", ""),
+		ev(ms(0), "/cv", "hover", ""),
+		ev(ms(0), "/cv", "click", strings.Repeat("é", 41)),
+		ev(ms(0), "/cv", "click", "two\nlines"),
+		ev(ms(0), "/cv", "click", "tab\there"),
+		ev(ms(0), "/cv", "click", "nul\x00"),
+		ev(ms(0), "/cv", "click", "bad\xffutf8"),
+	}
+	mixed := append(append([]api.ActivityEventRequest{}, dropped[:7]...), valid...)
+	mixed = append(mixed, dropped[7:]...)
+	require.Nil(t, record(db.RoleCandidate, mixed...), "invalid events never fail the ping")
+	require.Len(t, repo.recorded, 1)
+	assert.Equal(t, 2, repo.recorded[0].interactions, "counters are unchanged")
+	assert.Equal(t, []db.ActivityEvent{
+		{At: now.Add(-time.Minute), Page: "/cv", Kind: "page"},
+		{At: now.Add(-time.Hour), Page: "/dashboard/jobs", Kind: "click", Label: "Postuler"},
+		{At: now.Add(-24 * time.Hour), Page: "/a", Kind: "other", Label: strings.Repeat("é", 40)},
+		{At: now.Add(10 * time.Minute), Page: "a.B-c_d:e/f", Kind: "link", Label: "Menu العربية"},
+	}, repo.recorded[0].events)
+
+	for _, kind := range []string{"page", "click", "tab", "menu", "toggle", "summary", "button", "link", "other"} {
+		repo.recorded = nil
+		require.Nil(t, record(db.RoleCandidate, ev(ms(0), "/cv", kind, "")))
+		assert.Len(t, repo.recorded[0].events, 1, kind)
+	}
+
+	// 100 events are accepted, 101 are a 400 and store nothing.
+	repo.recorded = nil
+	batch := make([]api.ActivityEventRequest, 101)
+	for i := range batch {
+		batch[i] = ev(ms(-time.Duration(i)*time.Second), "/cv", "click", "")
+	}
+	require.Nil(t, record(db.RoleCandidate, batch[:100]...))
+	assert.Len(t, repo.recorded[0].events, 100)
+	repo.recorded = nil
+	apiErr := record(db.RoleCandidate, batch...)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.Code)
+	assert.Empty(t, repo.recorded)
+
+	// Admins are validated, then ignored; bad counters still fail the ping whatever the events.
+	require.Nil(t, record(db.RoleAdmin, valid...))
+	assert.Empty(t, repo.recorded)
+	assert.NotNil(t, record(db.RoleAdmin, batch...))
+	assert.NotNil(t, svc.Record(ctx, userID, db.RoleCandidate, api.RecordActivityRequest{Page: "/cv", Interactions: 0, Events: valid}))
+	assert.Empty(t, repo.recorded)
+}
+
+func TestUserActivityEvents(t *testing.T) {
+	svc, repo := newActivityService()
+	ctx := context.Background()
+	at := time.Date(2026, 12, 20, 22, 30, 0, 0, time.FixedZone("x", 3600))
+	repo.events = db.ActivityEvents{Day: "2026-12-20", Total: 7, Items: []db.ActivityEvent{{At: at, Page: "/cv", Kind: "click", Label: "Save"}}}
+
+	res, apiErr := svc.UserEvents(ctx, userID, api.ActivityEventsRequest{})
+	require.Nil(t, apiErr)
+	assert.Equal(t, [2]any{"", 500}, [2]any{repo.gotDay, repo.gotMax}, "today in Tunis and 500 by default")
+	assert.Equal(t, &api.UserActivityEventsResponse{
+		UserID: userID, Day: "2026-12-20", Total: 7,
+		Items: []api.ActivityEventResponse{{At: at.UTC(), Page: "/cv", Kind: "click", Label: "Save"}},
+	}, res)
+	assert.Equal(t, time.UTC, res.Items[0].At.Location())
+
+	_, apiErr = svc.UserEvents(ctx, userID, api.ActivityEventsRequest{Day: "2026-12-19", Limit: 1000})
+	require.Nil(t, apiErr)
+	assert.Equal(t, [2]any{"2026-12-19", 1000}, [2]any{repo.gotDay, repo.gotMax})
+
+	repo.events = db.ActivityEvents{Day: "2026-12-20"}
+	res, apiErr = svc.UserEvents(ctx, userID, api.ActivityEventsRequest{})
+	require.Nil(t, apiErr)
+	assert.NotNil(t, res.Items, "an empty list is [], not null")
+
+	for _, req := range []api.ActivityEventsRequest{{Limit: -1}, {Limit: 1001}, {Day: "2026-02-30"}, {Day: "20-12-2026"}, {Day: "2026-12-2"}, {Day: "today"}} {
+		_, apiErr = svc.UserEvents(ctx, userID, req)
+		require.NotNil(t, apiErr, req)
+		assert.Equal(t, http.StatusBadRequest, apiErr.Code, req)
+	}
+	_, apiErr = svc.UserEvents(ctx, "nope", api.ActivityEventsRequest{})
+	assert.Equal(t, http.StatusBadRequest, apiErr.Code)
+	_, apiErr = svc.UserEvents(ctx, "33333333-3333-4333-8333-333333333333", api.ActivityEventsRequest{})
+	assert.Equal(t, http.StatusNotFound, apiErr.Code)
+	repo.err = errors.New("boom")
+	_, apiErr = svc.UserEvents(ctx, userID, api.ActivityEventsRequest{})
+	assert.Equal(t, http.StatusInternalServerError, apiErr.Code)
 }
 
 func TestUserActivity(t *testing.T) {
