@@ -20,6 +20,7 @@ type fakeActivity struct {
 	days             int
 	req              api.RecordActivityRequest
 	overview         api.ActivityOverviewRequest
+	events           api.ActivityEventsRequest
 	err              *models.ApiError
 }
 
@@ -36,6 +37,14 @@ func (f *fakeActivity) UserActivity(_ context.Context, id string, days int) (*ap
 	return &api.UserActivityResponse{UserID: id, Days: 30, Items: []api.ActivityDayResponse{}}, nil
 }
 
+func (f *fakeActivity) UserEvents(_ context.Context, id string, req api.ActivityEventsRequest) (*api.UserActivityEventsResponse, *models.ApiError) {
+	f.id, f.events = id, req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &api.UserActivityEventsResponse{UserID: id, Day: "2026-12-20", Items: []api.ActivityEventResponse{}, Total: 0}, nil
+}
+
 func (f *fakeActivity) Overview(_ context.Context, req api.ActivityOverviewRequest) (*api.ActivityOverviewResponse, *models.ApiError) {
 	f.overview = req
 	if f.err != nil {
@@ -49,6 +58,7 @@ func activityCall(h gin.HandlerFunc, method, path, body string) *httptest.Respon
 	r := gin.New()
 	r.Handle(method, "/users/me/activity", func(c *gin.Context) { c.Set("user_id", "u-1"); c.Set("role", "candidate") }, h)
 	r.Handle(method, "/admin/users/:id/activity", h)
+	r.Handle(method, "/admin/users/:id/activity/events", h)
 	r.Handle(method, "/admin/activity/overview", h)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -66,6 +76,17 @@ func TestRecordActivityHandler(t *testing.T) {
 	assert.Equal(t, "candidate", svc.role)
 	assert.Equal(t, api.RecordActivityRequest{Page: "/cv", Interactions: 4}, svc.req)
 
+	body := `{"page":"/cv","interactions":2,"events":[{"at":1766300000000,"page":"/cv","kind":"click","label":"Save"},{"at":1766300001000,"page":"/cv","kind":"page"}]}`
+	assert.Equal(t, http.StatusNoContent, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", body).Code)
+	assert.Len(t, svc.req.Events, 2)
+	assert.JSONEq(t, `{"at":1766300000000,"page":"/cv","kind":"click","label":"Save"}`, string(svc.req.Events[0]))
+
+	odd := `{"page":"/cv","interactions":2,"events":[null,{"at":1766300000000.5,"page":"/cv","kind":7},"x"]}`
+	assert.Equal(t, http.StatusNoContent, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", odd).Code, "malformed events never fail the ping")
+
+	big := `{"page":"/cv","interactions":1,"events":[{"at":1,"page":"/cv","kind":"click","label":"` + strings.Repeat("a", 70<<10) + `"}]}`
+	assert.Equal(t, http.StatusRequestEntityTooLarge, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", big).Code)
+
 	assert.Equal(t, http.StatusBadRequest, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", `not json`).Code)
 
 	svc.err = &models.ApiError{Code: http.StatusBadRequest, Error: errors.New("interactions must be between 1 and 200")}
@@ -80,6 +101,13 @@ func TestAdminActivityHandlers(t *testing.T) {
 	assert.Equal(t, "abc", svc.id)
 	assert.Equal(t, 14, svc.days)
 	assert.Equal(t, http.StatusBadRequest, activityCall(GetUserActivity(svc), http.MethodGet, "/admin/users/abc/activity?days=x", "").Code)
+
+	w = activityCall(GetUserActivityEvents(svc), http.MethodGet, "/admin/users/abc/activity/events?day=2026-12-20&limit=10", "")
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"items":[]`)
+	assert.Equal(t, "abc", svc.id)
+	assert.Equal(t, api.ActivityEventsRequest{Day: "2026-12-20", Limit: 10}, svc.events)
+	assert.Equal(t, http.StatusBadRequest, activityCall(GetUserActivityEvents(svc), http.MethodGet, "/admin/users/abc/activity/events?limit=x", "").Code)
 
 	w = activityCall(GetActivityOverview(svc), http.MethodGet, "/admin/activity/overview?days=7&page=2&limit=25", "")
 	assert.Equal(t, http.StatusOK, w.Code)
