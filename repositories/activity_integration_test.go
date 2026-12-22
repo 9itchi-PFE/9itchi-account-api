@@ -248,10 +248,18 @@ func TestRecordActivityEventsDailyCap(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3000, d21.Total, "a full day takes nothing more")
 
+	// A batch made only of events of a full day drops them all without error and still counts the click.
+	require.NoError(t, activity.Record(ctx, u.ID, "/cv", 1, []db.ActivityEvent{
+		{At: utc(2026, 12, 21, 14, 0), Page: "/x", Kind: "click"}, {At: utc(2026, 12, 21, 14, 1), Page: "/y", Kind: "click"},
+	}))
+	d21, err = activity.Events(ctx, u.ID, "2026-12-21", 1)
+	require.NoError(t, err)
+	assert.Equal(t, 3000, d21.Total)
+
 	days, err := activity.Days(ctx, u.ID, 30)
 	require.NoError(t, err)
 	require.Len(t, days, 1)
-	assert.Equal(t, 5, days[0].Interactions, "the counters keep counting past the cap")
+	assert.Equal(t, 6, days[0].Interactions, "the counters keep counting past the cap")
 }
 
 func TestActivityEventsErasure(t *testing.T) {

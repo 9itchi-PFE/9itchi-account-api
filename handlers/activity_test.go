@@ -78,9 +78,14 @@ func TestRecordActivityHandler(t *testing.T) {
 
 	body := `{"page":"/cv","interactions":2,"events":[{"at":1766300000000,"page":"/cv","kind":"click","label":"Save"},{"at":1766300001000,"page":"/cv","kind":"page"}]}`
 	assert.Equal(t, http.StatusNoContent, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", body).Code)
-	assert.Equal(t, []api.ActivityEventRequest{
-		{At: 1766300000000, Page: "/cv", Kind: "click", Label: "Save"}, {At: 1766300001000, Page: "/cv", Kind: "page"},
-	}, svc.req.Events)
+	assert.Len(t, svc.req.Events, 2)
+	assert.JSONEq(t, `{"at":1766300000000,"page":"/cv","kind":"click","label":"Save"}`, string(svc.req.Events[0]))
+
+	odd := `{"page":"/cv","interactions":2,"events":[null,{"at":1766300000000.5,"page":"/cv","kind":7},"x"]}`
+	assert.Equal(t, http.StatusNoContent, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", odd).Code, "malformed events never fail the ping")
+
+	big := `{"page":"/cv","interactions":1,"events":[{"at":1,"page":"/cv","kind":"click","label":"` + strings.Repeat("a", 70<<10) + `"}]}`
+	assert.Equal(t, http.StatusRequestEntityTooLarge, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", big).Code)
 
 	assert.Equal(t, http.StatusBadRequest, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", `not json`).Code)
 

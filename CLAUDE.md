@@ -42,11 +42,15 @@ account is erased), `refresh_tokens` (`rotated_at`, `0012`: set by a rotation, c
 - Activity (first-party, every student, Free and paid): `last_login_at` = sign-in or token renewal (silent, not a use of the product); `last_active_at` = a real interaction. `POST /users/me/activity` `{page, interactions}` (client batches clicks; `page` = folded path, 1-120 chars of `[A-Za-z0-9/_:.-]`, `interactions` 1-200, else 400) answers 204 and, in one statement, adds to today's `user_activity_days` row (`interactions += n`, `pages += 1` when `page` differs from that row's `last_page`, `last_page`, `last_at`) and sets `users.last_active_at = now()`. Admin callers are validated then ignored. `GET /admin/users/:id/activity?days=30` (1-365; `{user_id, days, items:[{day, interactions, pages, last_page, last_at}]}`, active days only, oldest first, 404 unknown user) and `GET /admin/activity/overview?days=30&page=&limit=` (limit default 50, max 200; `{items, total, page, limit, days}`; candidates only, `last_active_at` desc, never active last; item `id, name, email, email_verified, tracking_id, created_at, last_login_at, last_active_at, active_days, interactions` (both over the window), `last_page` (latest active day, any age)). The window is the last N Tunis days, today included.
 - Activity events (the exact sequence of pages and clicks): `POST /users/me/activity` also takes the optional `events: 
 [{at (unix ms), page, kind, label?}]`, at most 100 per request (more = 400). Per event, invalid ones are DROPPED 
-silently, never failing the ping: `at` more than 10 min ahead or older than 24 h; `page` same rule as above; `kind` 
-not in `page|click|tab|menu|toggle|summary|button|link|other`; `label` (trimmed) over 40 runes or holding a control 
-character. Stored in the same statement as the counter upsert, capped at 3000 events per student per Tunis day (the 
-extra ones are dropped). Old clients (no `events`) behave as before; admin callers are ignored. `GET 
-/admin/users/:id/activity/events?day=YYYY-MM-DD&limit=500` (admin; `day` = Tunis day, default today in Tunis, else 
+silently, never failing the ping (each is decoded on its own, so a wrong-typed field or a `null` item only drops that 
+event; a fractional `at` is truncated; the body is capped at 64 KiB, else 413): `at` more than 10 min ahead or older 
+than 24 h; `page` same rule as above; `kind` 
+not in `page|click|tab|menu|toggle|summary|button|link|other`; `label` (trimmed) over 40 runes, holding a control 
+character, U+2028/2029 or a bidi override/isolate (U+202A-202E, U+2066-2069; U+200E/200F are kept), an `@`, or a run 
+of 6+ digits (an email or phone is never stored). Stored in the same statement as the counter upsert, capped at 3000 events per student per Tunis day (the
+extra ones are dropped; concurrent pings of the same student can overshoot the cap slightly: the count is read before 
+the insert, no lock). Old clients (no `events`) behave as before; admin callers are ignored. `GET 
+/admin/users/:id/activity/events?day=YYYY-MM-DD&limit=500` (admin; `day` = Tunis day from 2000-01-01 to tomorrow, default today in Tunis, else 
 400; `limit` 1-1000, default 500; 404 unknown user) answers `{user_id, day, items:[{at (RFC 3339 UTC), page, kind, 
 label}], total}` ascending by `at` then `id`; `total` counts the whole day. Privacy rule: labels are privacy-safe 
 only (fixed `data-track-label` strings or exact app UI strings, never user-typed text, names, emails or ids); the 

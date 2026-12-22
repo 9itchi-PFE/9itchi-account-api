@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // RecordActivityRequest is the body of POST /users/me/activity: one batch of clicks on one page.
 type RecordActivityRequest struct {
@@ -8,14 +11,15 @@ type RecordActivityRequest struct {
 	Page string `json:"page"`
 	// Interactions is how many clicks the batch holds, 1 to 200.
 	Interactions int `json:"interactions"`
-	// Events is the optional exact sequence behind the batch, at most 100; invalid ones are dropped, not rejected.
-	Events []ActivityEventRequest `json:"events,omitempty"`
+	// Events is the optional exact sequence behind the batch, at most 100. Each item is decoded and validated by the
+	// service (an ActivityEventRequest), so a malformed one is dropped instead of failing the whole batch.
+	Events []json.RawMessage `json:"events,omitempty"`
 }
 
 // ActivityEventRequest is one page view or click of a batch.
 type ActivityEventRequest struct {
-	// At is when it happened, unix milliseconds.
-	At int64 `json:"at"`
+	// At is when it happened, unix milliseconds; a fractional value is truncated.
+	At float64 `json:"at"`
 	// Page follows the same rule as RecordActivityRequest.Page.
 	Page string `json:"page"`
 	// Kind is one of page, click, tab, menu, toggle, summary, button, link, other.

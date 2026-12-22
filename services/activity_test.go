@@ -2,8 +2,10 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,20 +119,22 @@ func TestRecordActivityEvents(t *testing.T) {
 	svc.(*activityService).now = func() time.Time { return now }
 	ctx := context.Background()
 	ms := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
-	ev := func(at int64, page, kind, label string) api.ActivityEventRequest {
-		return api.ActivityEventRequest{At: at, Page: page, Kind: kind, Label: label}
+	ev := func(at int64, page, kind, label string) json.RawMessage {
+		b, err := json.Marshal(api.ActivityEventRequest{At: float64(at), Page: page, Kind: kind, Label: label})
+		require.NoError(t, err)
+		return b
 	}
-	record := func(role string, events ...api.ActivityEventRequest) *models.ApiError {
+	record := func(role string, events ...json.RawMessage) *models.ApiError {
 		return svc.Record(ctx, userID, role, api.RecordActivityRequest{Page: "/cv", Interactions: 2, Events: events})
 	}
 
-	valid := []api.ActivityEventRequest{
+	valid := []json.RawMessage{
 		ev(ms(-time.Minute), "/cv", "page", ""),
 		ev(ms(-time.Hour), "/dashboard/jobs", "click", "  Postuler  "),
 		ev(ms(-24*time.Hour), "/a", "other", strings.Repeat("é", 40)),
 		ev(ms(10*time.Minute), "a.B-c_d:e/f", "link", "Menu العربية"),
 	}
-	dropped := []api.ActivityEventRequest{
+	dropped := []json.RawMessage{
 		ev(ms(-24*time.Hour-time.Second), "/cv", "click", "too old"),
 		ev(ms(10*time.Minute+time.Second), "/cv", "click", "too far ahead"),
 		ev(0, "/cv", "click", "epoch"),
@@ -144,9 +148,41 @@ func TestRecordActivityEvents(t *testing.T) {
 		ev(ms(0), "/cv", "click", "two\nlines"),
 		ev(ms(0), "/cv", "click", "tab\there"),
 		ev(ms(0), "/cv", "click", "nul\x00"),
-		ev(ms(0), "/cv", "click", "bad\xffutf8"),
+		ev(ms(0), "/cv", "click", "line\u2028sep"),
+		ev(ms(0), "/cv", "click", "para\u2029sep"),
+		ev(ms(0), "/cv", "click", "rlo\u202Eevil"),
+		ev(ms(0), "/cv", "click", "isolate\u2066x"),
+		ev(ms(0), "/cv", "click", "ann@example.com"),
+		ev(ms(0), "/cv", "click", "@ann"),
+		ev(ms(0), "/cv", "click", "call 20123456"),
+		ev(ms(0), "/cv", "click", "٠١٢٣٤٥٦٧"),
+		json.RawMessage(`{"at":"` + strconv.FormatInt(ms(0), 10) + `","page":"/cv","kind":"click"}`),
+		json.RawMessage(`{"at":` + strconv.FormatInt(ms(0), 10) + `,"page":"/cv","kind":5}`),
+		json.RawMessage(`{"at":` + strconv.FormatInt(ms(0), 10) + `,"page":"/cv","kind":"click","label":7}`),
+		json.RawMessage(`{"at":null,"page":"/cv","kind":"click"}`),
+		json.RawMessage(`{"at":1e400,"page":"/cv","kind":"click"}`),
+		json.RawMessage(`null`),
+		json.RawMessage(`"event"`),
+		json.RawMessage(`[]`),
+		json.RawMessage(`{`),
 	}
-	mixed := append(append([]api.ActivityEventRequest{}, dropped[:7]...), valid...)
+	// Floats are truncated, not rejected; U+200E/U+200F and a short number stay.
+	floaty := []json.RawMessage{
+		json.RawMessage(`{"at":` + strconv.FormatInt(ms(-time.Minute), 10) + `.75,"page":"/cv","kind":"click"}`),
+		json.RawMessage(`{"at":` + strconv.FormatInt(ms(-2*time.Minute), 10) + `e0,"page":"/cv","kind":"click"}`),
+		ev(ms(-3*time.Minute), "/cv", "click", "\u200fرقم\u200e 12345"),
+	}
+	require.Nil(t, record(db.RoleCandidate, append(append([]json.RawMessage{}, dropped[13:]...), floaty...)...))
+	require.Len(t, repo.recorded, 1)
+	assert.Equal(t, 2, repo.recorded[0].interactions, "counters still updated")
+	assert.Equal(t, []db.ActivityEvent{
+		{At: now.Add(-time.Minute), Page: "/cv", Kind: "click"},
+		{At: now.Add(-2 * time.Minute), Page: "/cv", Kind: "click"},
+		{At: now.Add(-3 * time.Minute), Page: "/cv", Kind: "click", Label: "\u200fرقم\u200e 12345"},
+	}, repo.recorded[0].events)
+	repo.recorded = nil
+
+	mixed := append(append([]json.RawMessage{}, dropped[:7]...), valid...)
 	mixed = append(mixed, dropped[7:]...)
 	require.Nil(t, record(db.RoleCandidate, mixed...), "invalid events never fail the ping")
 	require.Len(t, repo.recorded, 1)
@@ -166,7 +202,7 @@ func TestRecordActivityEvents(t *testing.T) {
 
 	// 100 events are accepted, 101 are a 400 and store nothing.
 	repo.recorded = nil
-	batch := make([]api.ActivityEventRequest, 101)
+	batch := make([]json.RawMessage, 101)
 	for i := range batch {
 		batch[i] = ev(ms(-time.Duration(i)*time.Second), "/cv", "click", "")
 	}
@@ -188,6 +224,7 @@ func TestRecordActivityEvents(t *testing.T) {
 
 func TestUserActivityEvents(t *testing.T) {
 	svc, repo := newActivityService()
+	svc.(*activityService).now = func() time.Time { return time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC) }
 	ctx := context.Background()
 	at := time.Date(2026, 12, 20, 22, 30, 0, 0, time.FixedZone("x", 3600))
 	repo.events = db.ActivityEvents{Day: "2026-12-20", Total: 7, Items: []db.ActivityEvent{{At: at, Page: "/cv", Kind: "click", Label: "Save"}}}
@@ -210,10 +247,16 @@ func TestUserActivityEvents(t *testing.T) {
 	require.Nil(t, apiErr)
 	assert.NotNil(t, res.Items, "an empty list is [], not null")
 
-	for _, req := range []api.ActivityEventsRequest{{Limit: -1}, {Limit: 1001}, {Day: "2026-02-30"}, {Day: "20-12-2026"}, {Day: "2026-12-2"}, {Day: "today"}} {
+	for _, req := range []api.ActivityEventsRequest{{Limit: -1}, {Limit: 1001}, {Day: "2026-02-30"}, {Day: "20-12-2026"}, {Day: "2026-12-2"}, {Day: "today"},
+		{Day: "0000-01-01"}, {Day: "1999-12-31"}, {Day: "2026-12-23"}, {Day: "9999-12-31"}} {
 		_, apiErr = svc.UserEvents(ctx, userID, req)
 		require.NotNil(t, apiErr, req)
 		assert.Equal(t, http.StatusBadRequest, apiErr.Code, req)
+	}
+	// 12:00Z on the 21st is the 21st in Tunis: tomorrow (the 22nd) and the lower bound are accepted.
+	for _, day := range []string{"2000-01-01", "2026-12-22"} {
+		_, apiErr = svc.UserEvents(ctx, userID, api.ActivityEventsRequest{Day: day})
+		assert.Nil(t, apiErr, day)
 	}
 	_, apiErr = svc.UserEvents(ctx, "nope", api.ActivityEventsRequest{})
 	assert.Equal(t, http.StatusBadRequest, apiErr.Code)

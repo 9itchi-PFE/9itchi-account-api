@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -28,7 +29,11 @@ const (
 	maxEventsLimit          = 1000
 	defaultOverviewLimit    = 50
 	maxOverviewLimit        = 200
+	minEventsDay            = "2000-01-01"
 )
+
+// tunisZone is Tunis local time (UTC+1, no daylight saving since 2009), the day events are read on.
+var tunisZone = time.FixedZone("Africa/Tunis", 3600)
 
 // activityPageRe is what a folded path looks like: letters, digits and / _ : . - only.
 var activityPageRe = regexp.MustCompile(`^[A-Za-z0-9/_:.-]+$`)
@@ -68,16 +73,46 @@ func validActivityPage(page string) bool {
 	return page != "" && len(page) <= maxActivityPage && activityPageRe.MatchString(page)
 }
 
-// activityEvent validates one event; ok is false when it must be dropped. The label comes from the client, which
-// only sends fixed or UI strings; it is trimmed and re-checked here.
-func (s *activityService) activityEvent(e api.ActivityEventRequest) (db.ActivityEvent, bool) {
-	at := time.UnixMilli(e.At).UTC()
+// unsafeLabelRune reports characters a label must not hold: controls, line/paragraph separators and the bidi
+// overrides and isolates (U+200E/U+200F stay, Arabic needs them).
+func unsafeLabelRune(r rune) bool {
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' ||
+		(r >= '\u202A' && r <= '\u202E') || (r >= '\u2066' && r <= '\u2069')
+}
+
+// personalLabel reports a label that looks like an email or a phone number: an '@' or a run of 6+ digits.
+func personalLabel(label string) bool {
+	if strings.Contains(label, "@") {
+		return true
+	}
+	run := 0
+	for _, r := range label {
+		if unicode.IsDigit(r) {
+			if run++; run >= 6 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
+// activityEvent decodes and validates one raw event; ok is false when it must be dropped (malformed JSON, wrong
+// types, out of the time window, bad page, kind or label). The label comes from the client, which only sends fixed
+// or UI strings; it is trimmed and re-checked here so that no email, phone or hidden text is ever stored.
+func (s *activityService) activityEvent(raw json.RawMessage) (db.ActivityEvent, bool) {
+	var e api.ActivityEventRequest
+	if json.Unmarshal(raw, &e) != nil || !(e.At > 0 && e.At < 1e15) {
+		return db.ActivityEvent{}, false
+	}
+	at := time.UnixMilli(int64(e.At)).UTC()
 	now := s.now()
 	label := strings.TrimSpace(e.Label)
 	if at.Before(now.Add(-activityEventMaxAge)) || at.After(now.Add(activityEventMaxAhead)) ||
 		!validActivityPage(e.Page) || !activityKinds[e.Kind] ||
 		!utf8.ValidString(label) || utf8.RuneCountInString(label) > maxActivityLabel ||
-		strings.ContainsFunc(label, unicode.IsControl) {
+		strings.ContainsFunc(label, unsafeLabelRune) || personalLabel(label) {
 		return db.ActivityEvent{}, false
 	}
 	return db.ActivityEvent{At: at, Page: e.Page, Kind: e.Kind, Label: label}, true
@@ -100,8 +135,8 @@ func (s *activityService) Record(ctx context.Context, userID, role string, req a
 		return nil
 	}
 	events := make([]db.ActivityEvent, 0, len(req.Events))
-	for _, e := range req.Events {
-		if ev, ok := s.activityEvent(e); ok {
+	for _, raw := range req.Events {
+		if ev, ok := s.activityEvent(raw); ok {
 			events = append(events, ev)
 		}
 	}
@@ -158,8 +193,10 @@ func (s *activityService) UserEvents(ctx context.Context, id string, req api.Act
 		return nil, badRequest("invalid user id")
 	}
 	if req.Day != "" {
-		if d, err := time.Parse("2006-01-02", req.Day); err != nil || d.Format("2006-01-02") != req.Day {
-			return nil, badRequest("day must be YYYY-MM-DD")
+		d, err := time.Parse("2006-01-02", req.Day)
+		tomorrow := s.now().In(tunisZone).AddDate(0, 0, 1).Format("2006-01-02")
+		if err != nil || d.Format("2006-01-02") != req.Day || req.Day < minEventsDay || req.Day > tomorrow {
+			return nil, badRequest("day must be YYYY-MM-DD, from 2000-01-01 to tomorrow")
 		}
 	}
 	limit := req.Limit

@@ -60,15 +60,18 @@ func (r *activityRepository) Record(ctx context.Context, userID, page string, in
 			CROSS JOIN unnest($4::timestamptz[], $5::text[], $6::text[], $7::text[]) WITH ORDINALITY AS e(at, page, kind, label, n)
 		), ranked AS (
 			SELECT *, row_number() OVER (PARTITION BY day ORDER BY n) AS rn FROM incoming
+		), counts AS (
+			SELECT d.user_id, d.day, count(x.id) AS stored
+			FROM (SELECT DISTINCT user_id, day FROM incoming) d
+			LEFT JOIN user_activity_events x ON x.user_id = d.user_id
+				AND x.at >= d.day::timestamp AT TIME ZONE 'Africa/Tunis'
+				AND x.at < (d.day + 1)::timestamp AT TIME ZONE 'Africa/Tunis'
+			GROUP BY d.user_id, d.day
 		), stored AS (
 			INSERT INTO user_activity_events (user_id, at, page, kind, label)
 			SELECT r.user_id, r.at, r.page, r.kind, r.label FROM ranked r
-			WHERE r.rn + (
-				SELECT count(*) FROM user_activity_events x
-				WHERE x.user_id = r.user_id
-					AND x.at >= r.day::timestamp AT TIME ZONE 'Africa/Tunis'
-					AND x.at < (r.day + 1)::timestamp AT TIME ZONE 'Africa/Tunis'
-			) <= $8
+			JOIN counts c ON c.user_id = r.user_id AND c.day = r.day
+			WHERE r.rn + c.stored <= $8
 			ORDER BY r.n
 		)
 		INSERT INTO user_activity_days (user_id, day, interactions, pages, last_page, last_at)
