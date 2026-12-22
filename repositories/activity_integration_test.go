@@ -76,6 +76,31 @@ func TestActivityDaysWindowAndErasure(t *testing.T) {
 	assert.Equal(t, 0, n, "the days leave with the account")
 }
 
+func TestActivityDaysStreakHistoryWindow(t *testing.T) {
+	store := newTestStore(t)
+	users, activity := NewUserRepository(store), NewActivityRepository(store)
+	ctx := context.Background()
+	u := newActivityStudent(t, users, "act3@example.com", db.RoleCandidate)
+
+	require.NoError(t, activity.Record(ctx, u.ID, "/a", 3, nil))
+	require.NoError(t, activity.Record(ctx, u.ID, "/b", 3, nil))
+	for _, ago := range []int{1, 2, 799, 800} {
+		_, err := store.Conn(ctx).Exec(ctx, `INSERT INTO user_activity_days (user_id, day, interactions, pages, last_page) VALUES ($1, `+tunisToday+` - $2::int, 6, 2, '/old')`, u.ID, ago)
+		require.NoError(t, err)
+	}
+	var today time.Time
+	require.NoError(t, store.Conn(ctx).QueryRow(ctx, `SELECT `+tunisToday).Scan(&today))
+
+	days, err := activity.Days(ctx, u.ID, 800)
+	require.NoError(t, err)
+	require.Len(t, days, 4, "the 800th day back is outside the history read for the streak")
+	assert.Equal(t, today.AddDate(0, 0, -799).Format("2006-01-02"), days[0].Day.Format("2006-01-02"), "oldest first")
+	last := days[len(days)-1]
+	assert.Equal(t, today.Format("2006-01-02"), last.Day.Format("2006-01-02"))
+	assert.Equal(t, 6, last.Interactions)
+	assert.Equal(t, 2, last.Pages, "today is lit: 6 actions on 2 pages")
+}
+
 func TestActivityOverview(t *testing.T) {
 	store := newTestStore(t)
 	users, activity := NewUserRepository(store), NewActivityRepository(store)

@@ -29,6 +29,14 @@ func (f *fakeActivity) Record(_ context.Context, userID, role string, req api.Re
 	return f.err
 }
 
+func (f *fakeActivity) Streak(_ context.Context, userID, role string) (*api.StreakResponse, *models.ApiError) {
+	f.userID, f.role = userID, role
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &api.StreakResponse{Current: 3, Week: []api.StreakDayResponse{}}, nil
+}
+
 func (f *fakeActivity) UserActivity(_ context.Context, id string, days int) (*api.UserActivityResponse, *models.ApiError) {
 	f.id, f.days = id, days
 	if f.err != nil {
@@ -57,6 +65,7 @@ func activityCall(h gin.HandlerFunc, method, path, body string) *httptest.Respon
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Handle(method, "/users/me/activity", func(c *gin.Context) { c.Set("user_id", "u-1"); c.Set("role", "candidate") }, h)
+	r.Handle(method, "/users/me/streak", func(c *gin.Context) { c.Set("user_id", "u-1"); c.Set("role", "candidate") }, h)
 	r.Handle(method, "/admin/users/:id/activity", h)
 	r.Handle(method, "/admin/users/:id/activity/events", h)
 	r.Handle(method, "/admin/activity/overview", h)
@@ -91,6 +100,19 @@ func TestRecordActivityHandler(t *testing.T) {
 
 	svc.err = &models.ApiError{Code: http.StatusBadRequest, Error: errors.New("interactions must be between 1 and 200")}
 	assert.Equal(t, http.StatusBadRequest, activityCall(RecordActivity(svc), http.MethodPost, "/users/me/activity", `{"page":"/cv","interactions":0}`).Code)
+}
+
+func TestStreakHandler(t *testing.T) {
+	svc := &fakeActivity{}
+	w := activityCall(GetStreak(svc), http.MethodGet, "/users/me/streak", "")
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"current":3`)
+	assert.Contains(t, w.Body.String(), `"week":[]`)
+	assert.Equal(t, "u-1", svc.userID, "the student comes from the token")
+	assert.Equal(t, "candidate", svc.role)
+
+	svc.err = &models.ApiError{Code: http.StatusInternalServerError, Error: errors.New("boom")}
+	assert.Equal(t, http.StatusInternalServerError, activityCall(GetStreak(svc), http.MethodGet, "/users/me/streak", "").Code)
 }
 
 func TestAdminActivityHandlers(t *testing.T) {

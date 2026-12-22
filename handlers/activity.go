@@ -35,6 +35,18 @@ func RecordActivity(svc services.ActivityService) gin.HandlerFunc {
 	}
 }
 
+// GetStreak: GET /users/me/streak (user) the caller's flame: current and best streak, today and the last 7 days.
+func GetStreak(svc services.ActivityService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		result, apiErr := svc.Streak(c.Request.Context(), c.GetString("user_id"), c.GetString("role"))
+		if apiErr != nil {
+			models.FormatError(c, apiErr)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	}
+}
+
 // GetUserActivity: GET /admin/users/:id/activity?days=30 (admin) the active days of a student.
 func GetUserActivity(svc services.ActivityService) gin.HandlerFunc {
 	return func(c *gin.Context) {

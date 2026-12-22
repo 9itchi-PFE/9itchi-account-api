@@ -101,3 +101,27 @@ type ActivityOverviewResponse struct {
 	Limit int                    `json:"limit"`
 	Days  int                    `json:"days"`
 }
+
+// StreakDayResponse is one dot of the week of GET /users/me/streak.
+type StreakDayResponse struct {
+	// Day is the Tunis calendar day, YYYY-MM-DD.
+	Day string `json:"day"`
+	Lit bool   `json:"lit"`
+}
+
+// StreakResponse is GET /users/me/streak: the student's flame, counted on lit Tunis days only (never on sign-ins).
+type StreakResponse struct {
+	Current            int  `json:"current"`
+	Best               int  `json:"best"`
+	TodayLit           bool `json:"today_lit"`
+	TodayInteractions  int  `json:"today_interactions"`
+	TodayPages         int  `json:"today_pages"`
+	LitMinInteractions int  `json:"lit_min_interactions"`
+	LitMinPages        int  `json:"lit_min_pages"`
+	// Week is the last 7 Tunis days, oldest first, today last.
+	Week      []StreakDayResponse `json:"week"`
+	WeekCount int                 `json:"week_count"`
+	WeekGoal  int                 `json:"week_goal"`
+	// FreezeUsed: a gap was forgiven inside the current streak during the last 7 days.
+	FreezeUsed bool `json:"freeze_used"`
+}
