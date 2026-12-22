@@ -218,9 +218,9 @@ func TestRecordActivityEventsDailyCap(t *testing.T) {
 	// 2998 events on the 20th (Tunis) and 3000 on the 21st are already stored.
 	_, err := store.Conn(ctx).Exec(ctx, `
 		INSERT INTO user_activity_events (user_id, at, page, kind)
-		SELECT $1, '2026-12-20 12:00:00+00'::timestamptz + n * interval '1 second', '/p', 'click' FROM generate_series(1, 2998) n
+		SELECT $1::uuid, '2026-12-20 12:00:00+00'::timestamptz + n * interval '1 second', '/p', 'click' FROM generate_series(1, 2998) n
 		UNION ALL
-		SELECT $1, '2026-12-21 12:00:00+00'::timestamptz + n * interval '1 second', '/p', 'click' FROM generate_series(1, 3000) n`, u.ID)
+		SELECT $1::uuid, '2026-12-21 12:00:00+00'::timestamptz + n * interval '1 second', '/p', 'click' FROM generate_series(1, 3000) n`, u.ID)
 	require.NoError(t, err)
 
 	require.NoError(t, activity.Record(ctx, u.ID, "/cv", 5, []db.ActivityEvent{
