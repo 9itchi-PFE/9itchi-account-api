@@ -53,6 +53,8 @@ type ActivityService interface {
 	UserActivity(ctx context.Context, id string, days int) (*api.UserActivityResponse, *models.ApiError)
 	// GET /admin/users/:id/activity/events?day=YYYY-MM-DD&limit=500: the events of a student on a Tunis day, oldest first
 	UserEvents(ctx context.Context, id string, req api.ActivityEventsRequest) (*api.UserActivityEventsResponse, *models.ApiError)
+	// GET /users/me/streak: the flame of the caller, counted on lit Tunis days only (admins: zeros)
+	Streak(ctx context.Context, userID, role string) (*api.StreakResponse, *models.ApiError)
 	// GET /admin/activity/overview?days=30&page=&limit=: every student, the most recently active first
 	Overview(ctx context.Context, req api.ActivityOverviewRequest) (*api.ActivityOverviewResponse, *models.ApiError)
 }

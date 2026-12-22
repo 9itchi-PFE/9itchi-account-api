@@ -53,6 +53,7 @@ func initializeRoutes(r *gin.Engine, services *services.Services) {
 		userGroup.DELETE("/users/me/photo", handlers.DeletePhoto(services.Photo))
 		userGroup.DELETE("/users/me", handlers.DeleteMe(services.User))
 		userGroup.POST("/users/me/activity", handlers.RecordActivity(services.Activity))
+		userGroup.GET("/users/me/streak", handlers.GetStreak(services.Activity))
 		userGroup.GET("/tutorials", handlers.ListTutorials(services.Tutorial))
 		userGroup.POST("/tutorials/:id/seen", handlers.MarkTutorialWelcomeSeen(services.Tutorial))
 		userGroup.POST("/tutorials/:id/progress", handlers.SaveTutorialProgress(services.Tutorial))
